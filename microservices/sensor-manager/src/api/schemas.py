@@ -58,6 +58,9 @@ class CameraProfileInfo(BaseModel):
     encoding: Optional[str] = None
     framerate: Optional[int] = None
     bitrate: Optional[int] = None
+    ptz_supported: bool = Field(
+        False, description="The profile has a PTZ configuration (see `/sensors/{id}/ptz/*`)."
+    )
 
 
 class NetworkCameraDetails(BaseModel):
@@ -127,3 +130,86 @@ class AuthenticatedRtspUrlResponse(BaseModel):
 
     profile: str
     rtsp_url: str
+
+
+# PTZ ranges are those of the ONVIF generic coordinate spaces, used by cameras by default.
+class PTZVector(BaseModel):
+    """Pan/tilt/zoom values reported by the camera."""
+
+    pan: float
+    tilt: float
+    zoom: float
+
+
+class PTZPosition(BaseModel):
+    """Absolute position: pan and tilt in [-1, 1], zoom in [0, 1] (0 = wide)."""
+
+    pan: float = Field(..., ge=-1.0, le=1.0)
+    tilt: float = Field(..., ge=-1.0, le=1.0)
+    zoom: float = Field(..., ge=0.0, le=1.0)
+
+
+class PTZTranslation(BaseModel):
+    """Offset from the current position; each axis in [-1, 1], omitted axes do not move."""
+
+    pan: float = Field(0.0, ge=-1.0, le=1.0)
+    tilt: float = Field(0.0, ge=-1.0, le=1.0)
+    zoom: float = Field(0.0, ge=-1.0, le=1.0)
+
+
+class PTZSpeed(BaseModel):
+    """Movement speed of each axis in [0, 1]; the camera default is used when omitted."""
+
+    pan: float = Field(..., ge=0.0, le=1.0)
+    tilt: float = Field(..., ge=0.0, le=1.0)
+    zoom: float = Field(..., ge=0.0, le=1.0)
+
+
+class PTZRange(BaseModel):
+    """Allowed range of an axis."""
+
+    min: float
+    max: float
+
+
+class PTZLimits(BaseModel):
+    """Absolute position range of each axis allowed by the PTZ configuration of the profile.
+
+    Cameras may restrict the generic ranges, for example limit zoom to the optical range.
+    """
+
+    pan: PTZRange
+    tilt: PTZRange
+    zoom: PTZRange
+
+
+class PTZStatusResponse(BaseModel):
+    """PTZ position, position limits and movement state of a camera profile."""
+
+    profile: str
+    position: PTZVector
+    limits: PTZLimits
+    pan_tilt_move_status: Optional[str] = Field(
+        None, description="`IDLE`, `MOVING` or `UNKNOWN`; null if not reported."
+    )
+    zoom_move_status: Optional[str] = Field(
+        None, description="`IDLE`, `MOVING` or `UNKNOWN`; null if not reported."
+    )
+    error: Optional[str] = Field(None, description="Error reported by the camera, if any.")
+    utc_time: Optional[str] = None
+
+
+class PTZRelativeMoveRequest(BaseModel):
+    """Relative PTZ move; `profile` selects the ONVIF profile by name (default: see API docs)."""
+
+    profile: Optional[str] = Field(None, max_length=PROFILE_NAME_MAX_LENGTH)
+    translation: PTZTranslation
+    speed: Optional[PTZSpeed] = None
+
+
+class PTZAbsoluteMoveRequest(BaseModel):
+    """Absolute PTZ move; `profile` selects the ONVIF profile by name (default: see API docs)."""
+
+    profile: Optional[str] = Field(None, max_length=PROFILE_NAME_MAX_LENGTH)
+    position: PTZPosition
+    speed: Optional[PTZSpeed] = None

@@ -19,6 +19,8 @@ import {
   TableRow,
 } from "@/components/ui/table.tsx";
 import { CameraAuthDialog } from "@/features/cameras/CameraAuthDialog.tsx";
+import { CameraPtzDialog } from "@/features/cameras/CameraPtzDialog.tsx";
+import { getPtzProfileNames } from "@/features/cameras/ptzProfiles.ts";
 import { CONTENT_CONTAINER_CLASS } from "@/lib/utils";
 
 const getUsbDetails = (camera: Camera): UsbCameraDetails | null =>
@@ -162,6 +164,14 @@ export const Cameras = () => {
                       (networkDetails?.profiles?.length ?? 0) > 0 ? (
                         <div className="flex items-center gap-2">
                           <Badge variant="default">Authorized</Badge>
+                          {networkDetails &&
+                            getPtzProfileNames(networkDetails).length > 0 && (
+                              <CameraPtzDialog
+                                cameraId={camera.device_id}
+                                cameraName={camera.device_name}
+                                details={networkDetails}
+                              />
+                            )}
                         </div>
                       ) : (
                         <CameraAuthDialog

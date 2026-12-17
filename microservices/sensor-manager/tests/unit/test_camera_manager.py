@@ -18,8 +18,10 @@ from src.core.internal_types import (
     InternalCameraType,
     InternalGigECameraDetails,
     InternalNetworkCameraDetails,
+    InternalPTZVector,
     InternalUSBCameraDetails,
 )
+from src.core.ptz import PTZNotSupportedError
 
 NET_ID = "network-camera-192.168.1.100-80"
 GIGE_ID = "gige-camera-basler-aca1300-30gm-21234567"
@@ -78,11 +80,16 @@ def gige_discovery():
 
 
 @pytest.fixture
-def manager(usb_discovery, onvif_discovery, gige_discovery):
+def ptz_pool():
+    return MagicMock()
+
+
+@pytest.fixture
+def manager(usb_discovery, onvif_discovery, gige_discovery, ptz_pool):
     usb_discovery.discover_cameras.return_value = []
     onvif_discovery.discover_cameras.return_value = []
     gige_discovery.discover_cameras.return_value = []
-    return CameraManager(usb_discovery, onvif_discovery, gige_discovery)
+    return CameraManager(usb_discovery, onvif_discovery, gige_discovery, ptz_pool)
 
 
 def test_discover_all_combines_usb_network_and_gige(
@@ -270,3 +277,94 @@ def test_authenticated_rtsp_url_errors(manager, onvif_discovery, camera_id, prof
 )
 def test_build_authenticated_rtsp_url(url, expected):
     assert build_authenticated_rtsp_url(url, "us@er", "p:/@ w") == expected
+
+
+PTZ_MAIN = InternalCameraProfileInfo(
+    name="Main",
+    rtsp_url="rtsp://192.168.1.100:554/main",
+    token="main-t",
+    ptz_configuration_token="cfg-0",
+    ptz_supported=True,
+)
+PTZ_SUB = InternalCameraProfileInfo(
+    name="Sub", rtsp_url="rtsp://192.168.1.100:554/sub", token="sub-t", ptz_supported=True
+)
+FIXED = InternalCameraProfileInfo(name="Fixed", rtsp_url="rtsp://h/fixed", token="fixed-t")
+
+
+def _authorize_profiles(manager, onvif_discovery, profiles):
+    onvif_discovery.discover_cameras.return_value = [_net()]
+    onvif_discovery.load_camera_profiles.return_value = _net(profiles=profiles)
+    manager.load_camera_profiles(NET_ID, "admin", "secret")
+
+
+@pytest.mark.parametrize(
+    ("profiles", "requested", "expected_token"),
+    [
+        ([PTZ_MAIN, PTZ_SUB], None, "main-t"),
+        ([FIXED, PTZ_SUB], None, "sub-t"),
+        ([PTZ_MAIN, PTZ_SUB], "Sub", "sub-t"),
+    ],
+)
+def test_ptz_target_selection(
+    manager, onvif_discovery, ptz_pool, profiles, requested, expected_token
+):
+    _authorize_profiles(manager, onvif_discovery, profiles)
+    translation = InternalPTZVector(pan=0.1)
+
+    manager.ptz_relative_move(NET_ID, translation, None, requested)
+
+    target, sent, speed = ptz_pool.relative_move.call_args.args
+    assert (target.hostname, target.port, target.profile_token) == (
+        "192.168.1.100",
+        80,
+        expected_token,
+    )
+    assert (target.username, target.password.get_secret_value()) == ("admin", "secret")
+    assert target.ptz_configuration_token == ("cfg-0" if expected_token == "main-t" else None)
+    assert (sent, speed) == (translation, None)
+
+
+def test_get_ptz_status_returns_profile_name(manager, onvif_discovery, ptz_pool):
+    _authorize_profiles(manager, onvif_discovery, [FIXED, PTZ_SUB])
+
+    profile, status = manager.get_ptz_status(NET_ID)
+
+    assert profile == "Sub"
+    assert status is ptz_pool.get_status.return_value
+
+
+@pytest.mark.parametrize(
+    ("camera_id", "profiles", "requested", "error"),
+    [
+        (GIGE_ID, [PTZ_MAIN], None, ValueError),
+        ("network-camera-10.0.0.1-80", [PTZ_MAIN], None, CameraNotFoundError),
+        (NET_ID, [PTZ_MAIN], "Missing", CameraNotFoundError),
+        (NET_ID, [FIXED], None, PTZNotSupportedError),
+        (NET_ID, [PTZ_MAIN, FIXED], "Fixed", PTZNotSupportedError),
+    ],
+)
+def test_ptz_errors(manager, onvif_discovery, ptz_pool, camera_id, profiles, requested, error):
+    _authorize_profiles(manager, onvif_discovery, profiles)
+
+    with pytest.raises(error):
+        manager.ptz_absolute_move(camera_id, InternalPTZVector(), None, requested)
+    ptz_pool.absolute_move.assert_not_called()
+
+
+def test_ptz_requires_loaded_profiles(manager, onvif_discovery, ptz_pool):
+    onvif_discovery.discover_cameras.return_value = [_net()]
+
+    with pytest.raises(CredentialsNotAvailableError):
+        manager.get_ptz_status(NET_ID)
+    ptz_pool.get_status.assert_not_called()
+
+
+def test_ptz_sessions_follow_credentials_and_discovery(manager, onvif_discovery, ptz_pool):
+    _authorize_profiles(manager, onvif_discovery, [PTZ_MAIN])
+    ptz_pool.invalidate.assert_called_once_with(NET_ID)
+
+    onvif_discovery.discover_cameras.return_value = []
+    manager.discover_network_cameras()
+
+    ptz_pool.retain_cameras.assert_called_with(set())

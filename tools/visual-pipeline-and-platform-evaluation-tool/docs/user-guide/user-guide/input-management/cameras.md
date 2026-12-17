@@ -59,6 +59,30 @@ that is no longer authorized fails to start with a message asking you to authori
 > the clock on the camera is synchronized with the clock on the host machine. Time skew between the
 > camera and the host is a common cause of ONVIF authentication failures.
 
+### PTZ control
+
+Authorized network cameras with at least one ONVIF profile that supports PTZ (pan, tilt, and zoom)
+show a *PTZ* button next to the *Authorized* status. Click it to open the *PTZ Control* dialog:
+
+- **Profile** - selects the ONVIF profile used for PTZ when the camera has more than one PTZ
+  profile. By default, the best profile is used if it supports PTZ, otherwise the first PTZ profile.
+- **Current position** - the pan, tilt, and zoom position reported by the camera and whether the
+  camera is moving. The position is read again after each move; use the refresh button to read it
+  at any time.
+- **Relative move** - the arrow buttons pan and tilt the camera, and the zoom buttons zoom in and
+  out, by the *Step* value (`0.01` to `1`) from the current position. The step is a fraction of the
+  full range of the axis, so for pan and tilt (positions from `-1` to `1`) a step of `0.1` usually
+  changes the position by `0.2`.
+- **Absolute move** - enter a target position and click *Move*. Pan and tilt range from `-1` to
+  `1`, and zoom ranges from `0` (widest) to `1`, unless the PTZ configuration of the camera
+  restricts them; for example, some cameras limit zoom to the optical range (`0` to `0.5`). The
+  labels show the ranges reported by the camera. The fields show the current position until you
+  edit them.
+
+Values use the ONVIF generic coordinate spaces, so the physical angle that corresponds to a value
+depends on the camera model. PTZ requests use the credentials entered during authorization. If the
+camera rejects them, authorize the camera again.
+
 ## GigE Vision Cameras
 
 ### GigE Vision camera discovery

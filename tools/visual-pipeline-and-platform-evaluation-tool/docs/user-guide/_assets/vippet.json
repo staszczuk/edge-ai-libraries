@@ -4342,6 +4342,340 @@
         }
       }
     },
+    "/cameras/{camera_id}/ptz/status": {
+      "get": {
+        "tags": [
+          "cameras"
+        ],
+        "summary": "Get camera PTZ status",
+        "description": "**Get the pan/tilt/zoom position of an ONVIF network camera.**\n\n## Operation\nReads the PTZ status through sensor-manager, using the credentials supplied\nearlier with `POST /cameras/{camera_id}/profiles`.\n\n## Path Parameters\n- `camera_id` - Unique identifier of the camera (e.g., `\"network-camera-192.168.1.100-80\"`)\n\n## Query Parameters\n- `profile` *(optional)* - ONVIF profile name\n\n## Response Codes\n\n| Code | Description |\n|------|-------------|\n| 200 | `PTZStatus` - Current position and movement state |\n| 400 | `MessageResponse` - Not a network camera, or the profile does not support PTZ |\n| 401 | `MessageResponse` - The camera rejected the stored credentials |\n| 404 | `MessageResponse` - Camera or profile not found, or camera not reachable |\n| 409 | `MessageResponse` - Camera not authorized (profiles not loaded) |\n| 422 | Validation error (value out of range, profile name too long) |\n| 500 | `MessageResponse` - Unexpected error or camera service unavailable |\n| 502 | `MessageResponse` - The camera rejected the PTZ request |\n\n## Example Response\n\n```json\n{\n  \"profile\": \"Profile_1\",\n  \"position\": {\"pan\": 0.25, \"tilt\": -0.1, \"zoom\": 0.0},\n  \"limits\": {\n    \"pan\": {\"min\": -1.0, \"max\": 1.0},\n    \"tilt\": {\"min\": -1.0, \"max\": 1.0},\n    \"zoom\": {\"min\": 0.0, \"max\": 0.5}\n  },\n  \"pan_tilt_move_status\": \"IDLE\",\n  \"zoom_move_status\": \"IDLE\",\n  \"error\": null,\n  \"utc_time\": \"2026-12-16T08:00:00Z\"\n}\n```",
+        "operationId": "get_camera_ptz_status",
+        "parameters": [
+          {
+            "name": "camera_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Camera Id"
+            }
+          },
+          {
+            "name": "profile",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 256
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "ONVIF profile name; by default the best profile is used if it supports PTZ, otherwise the first PTZ-capable profile.",
+              "title": "Profile"
+            },
+            "description": "ONVIF profile name; by default the best profile is used if it supports PTZ, otherwise the first PTZ-capable profile."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current PTZ status.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PTZStatus"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not a network camera, or the profile does not support PTZ.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The camera rejected the stored credentials.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Camera or profile not found, or camera not reachable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Camera not authorized - load its profiles first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected error or camera service unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The camera rejected the PTZ request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/cameras/{camera_id}/ptz/relative-move": {
+      "post": {
+        "tags": [
+          "cameras"
+        ],
+        "summary": "Move camera relative to its current PTZ position",
+        "description": "**Move an ONVIF network camera relative to its current PTZ position.**\n\n## Operation\nSends an ONVIF `RelativeMove` through sensor-manager. The call returns once the\ncamera has accepted the command; poll `GET /cameras/{camera_id}/ptz/status`\nto follow the movement.\n\n## Request Body\n**`PTZRelativeMoveRequest`** with:\n- `translation` *(required)* - Offset of each axis in [-1, 1]\n- `speed` *(optional)* - Speed of each axis in [0, 1]\n- `profile` *(optional)* - ONVIF profile name\n\n## Response Codes\n\n| Code | Description |\n|------|-------------|\n| 204 | The camera accepted the move |\n| 400 | `MessageResponse` - Not a network camera, or the profile does not support PTZ |\n| 401 | `MessageResponse` - The camera rejected the stored credentials |\n| 404 | `MessageResponse` - Camera or profile not found, or camera not reachable |\n| 409 | `MessageResponse` - Camera not authorized (profiles not loaded) |\n| 422 | Validation error (value out of range, profile name too long) |\n| 500 | `MessageResponse` - Unexpected error or camera service unavailable |\n| 502 | `MessageResponse` - The camera rejected the PTZ request |",
+        "operationId": "camera_ptz_relative_move",
+        "parameters": [
+          {
+            "name": "camera_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Camera Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PTZRelativeMoveRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "The camera accepted the move."
+          },
+          "400": {
+            "description": "Not a network camera, or the profile does not support PTZ.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The camera rejected the stored credentials.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Camera or profile not found, or camera not reachable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Camera not authorized - load its profiles first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected error or camera service unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The camera rejected the PTZ request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/cameras/{camera_id}/ptz/absolute-move": {
+      "post": {
+        "tags": [
+          "cameras"
+        ],
+        "summary": "Move camera to an absolute PTZ position",
+        "description": "**Move an ONVIF network camera to an absolute PTZ position.**\n\n## Operation\nSends an ONVIF `AbsoluteMove` through sensor-manager. The call returns once the\ncamera has accepted the command; poll `GET /cameras/{camera_id}/ptz/status`\nto follow the movement.\n\n## Request Body\n**`PTZAbsoluteMoveRequest`** with:\n- `position` *(required)* - Pan and tilt in [-1, 1], zoom in [0, 1]; the camera may\n  allow only part of these ranges (`limits` of `GET /cameras/{camera_id}/ptz/status`),\n  and positions outside its limits are rejected with 400\n- `speed` *(optional)* - Speed of each axis in [0, 1]\n- `profile` *(optional)* - ONVIF profile name\n\n## Response Codes\n\n| Code | Description |\n|------|-------------|\n| 204 | The camera accepted the move |\n| 400 | `MessageResponse` - Not a network camera, or the profile does not support PTZ |\n| 401 | `MessageResponse` - The camera rejected the stored credentials |\n| 404 | `MessageResponse` - Camera or profile not found, or camera not reachable |\n| 409 | `MessageResponse` - Camera not authorized (profiles not loaded) |\n| 422 | Validation error (value out of range, profile name too long) |\n| 500 | `MessageResponse` - Unexpected error or camera service unavailable |\n| 502 | `MessageResponse` - The camera rejected the PTZ request |",
+        "operationId": "camera_ptz_absolute_move",
+        "parameters": [
+          {
+            "name": "camera_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Camera Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PTZAbsoluteMoveRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "The camera accepted the move."
+          },
+          "400": {
+            "description": "Not a network camera, or the profile does not support PTZ.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The camera rejected the stored credentials.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Camera or profile not found, or camera not reachable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Camera not authorized - load its profiles first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected error or camera service unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The camera rejected the PTZ request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/voice/pipelines": {
       "get": {
         "tags": [
@@ -6655,6 +6989,12 @@
               }
             ],
             "title": "Bitrate"
+          },
+          "ptz_supported": {
+            "type": "boolean",
+            "title": "Ptz Supported",
+            "description": "Whether the profile supports PTZ control (see `/cameras/{camera_id}/ptz/*`).",
+            "default": false
           }
         },
         "type": "object",
@@ -6662,7 +7002,7 @@
           "name"
         ],
         "title": "CameraProfileInfo",
-        "description": "**Detailed ONVIF camera profile information.**\n\n## Attributes\n- `name` - Profile name\n- `rtsp_url` - RTSP stream URL\n- `resolution` - Video resolution (e.g., \"1920x1080\")\n- `encoding` - Video encoding format (e.g., \"H264\", \"MPEG4\")\n- `framerate` - Frame rate limit\n- `bitrate` - Bitrate limit\n\n### Example\n```json\n{\n  \"name\": \"Profile_1\",\n  \"rtsp_url\": \"rtsp://192.168.1.100:554/stream1\",\n  \"resolution\": \"1920x1080\",\n  \"encoding\": \"H264\",\n  \"framerate\": 30,\n  \"bitrate\": 4096\n}\n```"
+        "description": "**Detailed ONVIF camera profile information.**\n\n## Attributes\n- `name` - Profile name\n- `rtsp_url` - RTSP stream URL\n- `resolution` - Video resolution (e.g., \"1920x1080\")\n- `encoding` - Video encoding format (e.g., \"H264\", \"MPEG4\")\n- `framerate` - Frame rate limit\n- `bitrate` - Bitrate limit\n- `ptz_supported` - Whether the profile supports PTZ control\n\n### Example\n```json\n{\n  \"name\": \"Profile_1\",\n  \"rtsp_url\": \"rtsp://192.168.1.100:554/stream1\",\n  \"resolution\": \"1920x1080\",\n  \"encoding\": \"H264\",\n  \"framerate\": 30,\n  \"bitrate\": 4096,\n  \"ptz_supported\": true\n}\n```"
       },
       "CameraProfilesRequest": {
         "properties": {
@@ -8531,6 +8871,300 @@
         ],
         "title": "OutputMode",
         "description": "**Mode for pipeline output generation.**\n\n## Values\n- `DISABLED` - No output generation (default)\n- `FILE` - Save output to file\n- `LIVE_STREAM` - Stream output live to media server\n\n### Example\n```json\n\"disabled\"\n```"
+      },
+      "PTZAbsoluteMoveRequest": {
+        "properties": {
+          "profile": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 256
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Profile"
+          },
+          "position": {
+            "$ref": "#/components/schemas/PTZPosition"
+          },
+          "speed": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PTZSpeed"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "position"
+        ],
+        "title": "PTZAbsoluteMoveRequest",
+        "description": "**Request model for an absolute PTZ move.**\n\n## Attributes\n- `profile` - Optional ONVIF profile name (default as for relative moves)\n- `position` - Target position\n- `speed` - Optional movement speed; the camera default is used when omitted\n\n### Example\n```json\n{\"position\": {\"pan\": 0.0, \"tilt\": 0.0, \"zoom\": 0.5}}\n```"
+      },
+      "PTZLimits": {
+        "properties": {
+          "pan": {
+            "$ref": "#/components/schemas/PTZRange"
+          },
+          "tilt": {
+            "$ref": "#/components/schemas/PTZRange"
+          },
+          "zoom": {
+            "$ref": "#/components/schemas/PTZRange"
+          }
+        },
+        "type": "object",
+        "required": [
+          "pan",
+          "tilt",
+          "zoom"
+        ],
+        "title": "PTZLimits",
+        "description": "**Absolute position limits of the PTZ configuration of a profile.**\n\nCameras may restrict the generic ranges, for example limit zoom to the optical range.\nAbsolute moves outside these limits are rejected."
+      },
+      "PTZPosition": {
+        "properties": {
+          "pan": {
+            "type": "number",
+            "maximum": 1.0,
+            "minimum": -1.0,
+            "title": "Pan"
+          },
+          "tilt": {
+            "type": "number",
+            "maximum": 1.0,
+            "minimum": -1.0,
+            "title": "Tilt"
+          },
+          "zoom": {
+            "type": "number",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Zoom"
+          }
+        },
+        "type": "object",
+        "required": [
+          "pan",
+          "tilt",
+          "zoom"
+        ],
+        "title": "PTZPosition",
+        "description": "**Absolute PTZ position.**\n\n## Attributes\n- `pan` - Pan position in [-1, 1]\n- `tilt` - Tilt position in [-1, 1]\n- `zoom` - Zoom position in [0, 1] (0 = widest)"
+      },
+      "PTZRange": {
+        "properties": {
+          "min": {
+            "type": "number",
+            "title": "Min"
+          },
+          "max": {
+            "type": "number",
+            "title": "Max"
+          }
+        },
+        "type": "object",
+        "required": [
+          "min",
+          "max"
+        ],
+        "title": "PTZRange",
+        "description": "**Allowed range of a PTZ axis.**"
+      },
+      "PTZRelativeMoveRequest": {
+        "properties": {
+          "profile": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 256
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Profile"
+          },
+          "translation": {
+            "$ref": "#/components/schemas/PTZTranslation"
+          },
+          "speed": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PTZSpeed"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "translation"
+        ],
+        "title": "PTZRelativeMoveRequest",
+        "description": "**Request model for a relative PTZ move.**\n\n## Attributes\n- `profile` - Optional ONVIF profile name; by default the best profile is used if\n  it supports PTZ, otherwise the first PTZ-capable profile\n- `translation` - Offset from the current position\n- `speed` - Optional movement speed; the camera default is used when omitted\n\n### Example\n```json\n{\"translation\": {\"pan\": 0.1, \"tilt\": 0.0, \"zoom\": 0.0}}\n```"
+      },
+      "PTZSpeed": {
+        "properties": {
+          "pan": {
+            "type": "number",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Pan"
+          },
+          "tilt": {
+            "type": "number",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Tilt"
+          },
+          "zoom": {
+            "type": "number",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Zoom"
+          }
+        },
+        "type": "object",
+        "required": [
+          "pan",
+          "tilt",
+          "zoom"
+        ],
+        "title": "PTZSpeed",
+        "description": "**PTZ movement speed of each axis in [0, 1].**"
+      },
+      "PTZStatus": {
+        "properties": {
+          "profile": {
+            "type": "string",
+            "title": "Profile"
+          },
+          "position": {
+            "$ref": "#/components/schemas/PTZVector"
+          },
+          "limits": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PTZLimits"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pan_tilt_move_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pan Tilt Move Status"
+          },
+          "zoom_move_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Zoom Move Status"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "utc_time": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Utc Time"
+          }
+        },
+        "type": "object",
+        "required": [
+          "profile",
+          "position"
+        ],
+        "title": "PTZStatus",
+        "description": "**PTZ position and movement state of an ONVIF camera profile.**\n\n## Attributes\n- `profile` - ONVIF profile name the status was read for\n- `position` - Current pan/tilt/zoom position\n- `limits` - Allowed absolute positions of each axis; null if not reported\n- `pan_tilt_move_status` - `IDLE`, `MOVING` or `UNKNOWN`; null if not reported\n- `zoom_move_status` - `IDLE`, `MOVING` or `UNKNOWN`; null if not reported\n- `error` - Error reported by the camera, if any\n- `utc_time` - Camera timestamp of the status\n\n### Example\n```json\n{\n  \"profile\": \"Profile_1\",\n  \"position\": {\"pan\": 0.25, \"tilt\": -0.1, \"zoom\": 0.0},\n  \"limits\": {\n    \"pan\": {\"min\": -1.0, \"max\": 1.0},\n    \"tilt\": {\"min\": -1.0, \"max\": 1.0},\n    \"zoom\": {\"min\": 0.0, \"max\": 0.5}\n  },\n  \"pan_tilt_move_status\": \"IDLE\",\n  \"zoom_move_status\": \"IDLE\",\n  \"error\": null,\n  \"utc_time\": \"2026-12-16T08:00:00Z\"\n}\n```"
+      },
+      "PTZTranslation": {
+        "properties": {
+          "pan": {
+            "type": "number",
+            "maximum": 1.0,
+            "minimum": -1.0,
+            "title": "Pan",
+            "default": 0.0
+          },
+          "tilt": {
+            "type": "number",
+            "maximum": 1.0,
+            "minimum": -1.0,
+            "title": "Tilt",
+            "default": 0.0
+          },
+          "zoom": {
+            "type": "number",
+            "maximum": 1.0,
+            "minimum": -1.0,
+            "title": "Zoom",
+            "default": 0.0
+          }
+        },
+        "type": "object",
+        "title": "PTZTranslation",
+        "description": "**Offset from the current PTZ position.**\n\nEach axis is in [-1, 1]; omitted axes do not move."
+      },
+      "PTZVector": {
+        "properties": {
+          "pan": {
+            "type": "number",
+            "title": "Pan"
+          },
+          "tilt": {
+            "type": "number",
+            "title": "Tilt"
+          },
+          "zoom": {
+            "type": "number",
+            "title": "Zoom"
+          }
+        },
+        "type": "object",
+        "required": [
+          "pan",
+          "tilt",
+          "zoom"
+        ],
+        "title": "PTZVector",
+        "description": "**Pan/tilt/zoom values reported by the camera.**\n\nValues are in the ONVIF generic coordinate space: pan and tilt in [-1, 1],\nzoom in [0, 1] (0 = widest)."
       },
       "PerformanceJobStatus": {
         "properties": {

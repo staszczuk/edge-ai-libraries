@@ -4,8 +4,9 @@
 """
 CameraManager: client of the sensor-manager microservice.
 
-Camera discovery (USB, ONVIF and GigE Vision), ONVIF profile loading and
-storage of ONVIF credentials are performed by sensor-manager. This manager
+Camera discovery (USB, ONVIF and GigE Vision), ONVIF profile loading,
+storage of ONVIF credentials and PTZ control are performed by sensor-manager.
+PTZ requests are forwarded as they are. This manager
 caches the last known camera list for lookups done while building pipelines
 and fetches the credentials from sensor-manager on demand, so they can be
 injected into ``rtspsrc`` elements. Credentials are never cached here.
@@ -26,6 +27,10 @@ from internal_types import (
     InternalGigECameraDetails,
     InternalGigECapture,
     InternalNetworkCameraDetails,
+    InternalPTZLimits,
+    InternalPTZRange,
+    InternalPTZStatus,
+    InternalPTZVector,
     InternalUSBCameraDetails,
     InternalV4L2BestCapture,
 )
@@ -58,6 +63,39 @@ def _profile_from_api(data: Dict[str, Any]) -> InternalCameraProfileInfo:
         encoding=data.get("encoding"),
         framerate=data.get("framerate"),
         bitrate=data.get("bitrate"),
+        ptz_supported=bool(data.get("ptz_supported", False)),
+    )
+
+
+def _ptz_vector_to_api(vector: InternalPTZVector) -> Dict[str, float]:
+    return {"pan": vector.pan, "tilt": vector.tilt, "zoom": vector.zoom}
+
+
+def _ptz_range_from_api(data: Dict[str, Any]) -> InternalPTZRange:
+    return InternalPTZRange(min=float(data["min"]), max=float(data["max"]))
+
+
+def _ptz_status_from_api(data: Dict[str, Any]) -> InternalPTZStatus:
+    position = data["position"]
+    limits = data.get("limits")
+    return InternalPTZStatus(
+        profile=data["profile"],
+        position=InternalPTZVector(
+            pan=float(position["pan"]),
+            tilt=float(position["tilt"]),
+            zoom=float(position["zoom"]),
+        ),
+        limits=InternalPTZLimits(
+            pan=_ptz_range_from_api(limits["pan"]),
+            tilt=_ptz_range_from_api(limits["tilt"]),
+            zoom=_ptz_range_from_api(limits["zoom"]),
+        )
+        if limits
+        else None,
+        pan_tilt_move_status=data.get("pan_tilt_move_status"),
+        zoom_move_status=data.get("zoom_move_status"),
+        error=data.get("error"),
+        utc_time=data.get("utc_time"),
     )
 
 
@@ -381,3 +419,95 @@ class CameraManager:
         if parts.username is None:
             return None
         return unquote(parts.username), unquote(parts.password or "")
+
+    def _ptz_request(
+        self, method: str, camera_id: str, action: str, **kwargs: Any
+    ) -> httpx.Response:
+        """Send a PTZ request to sensor-manager, raising CameraServiceError on failure."""
+        try:
+            response = self._request(
+                method, f"/sensors/{quote(camera_id, safe='')}/ptz/{action}", **kwargs
+            )
+        except httpx.HTTPError as e:
+            logger.error(f"Failed to contact sensor-manager: {e}")
+            raise CameraServiceError(500, "Camera service unavailable") from None
+        if response.status_code not in (200, 204):
+            raise CameraServiceError(response.status_code, _error_detail(response))
+        return response
+
+    @staticmethod
+    def _ptz_move_body(
+        key: str,
+        vector: InternalPTZVector,
+        speed: Optional[InternalPTZVector],
+        profile: Optional[str],
+    ) -> Dict[str, Any]:
+        body: Dict[str, Any] = {key: _ptz_vector_to_api(vector)}
+        if speed is not None:
+            body["speed"] = _ptz_vector_to_api(speed)
+        if profile is not None:
+            body["profile"] = profile
+        return body
+
+    def get_ptz_status(
+        self, camera_id: str, profile: Optional[str] = None
+    ) -> InternalPTZStatus:
+        """Read the PTZ position of an authorized ONVIF camera through sensor-manager.
+
+        Without ``profile`` sensor-manager picks the best PTZ-capable profile.
+
+        Raises:
+            CameraServiceError: sensor-manager or the camera rejected the request,
+                or sensor-manager is unreachable.
+        """
+        response = self._ptz_request(
+            "GET",
+            camera_id,
+            "status",
+            params={"profile": profile} if profile is not None else None,
+        )
+        try:
+            return _ptz_status_from_api(response.json())
+        except (KeyError, TypeError, ValueError) as e:
+            logger.error(f"Invalid PTZ status response from sensor-manager: {e}")
+            raise CameraServiceError(
+                500, "Invalid response from camera service"
+            ) from None
+
+    def ptz_relative_move(
+        self,
+        camera_id: str,
+        translation: InternalPTZVector,
+        speed: Optional[InternalPTZVector] = None,
+        profile: Optional[str] = None,
+    ) -> None:
+        """Move an authorized ONVIF camera relative to its current position.
+
+        Raises:
+            CameraServiceError: see ``get_ptz_status()``.
+        """
+        self._ptz_request(
+            "POST",
+            camera_id,
+            "relative-move",
+            json=self._ptz_move_body("translation", translation, speed, profile),
+        )
+
+    def ptz_absolute_move(
+        self,
+        camera_id: str,
+        position: InternalPTZVector,
+        speed: Optional[InternalPTZVector] = None,
+        profile: Optional[str] = None,
+    ) -> None:
+        """Move an authorized ONVIF camera to an absolute position.
+
+        Raises:
+            CameraServiceError: see ``get_ptz_status()``.
+        """
+        self._ptz_request(
+            "POST",
+            camera_id,
+            "absolute-move",
+            json=self._ptz_move_body("position", position, speed, profile),
+        )

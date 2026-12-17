@@ -1,7 +1,8 @@
 import logging
-from typing import List
+from contextlib import contextmanager
+from typing import Annotated, Iterator, List, Optional
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query, Response
 from fastapi.responses import JSONResponse
 
 import api.api_schemas as schemas
@@ -10,6 +11,8 @@ from internal_types import (
     InternalCameraProfileInfo,
     InternalGigECameraDetails,
     InternalNetworkCameraDetails,
+    InternalPTZLimits,
+    InternalPTZVector,
     InternalUSBCameraDetails,
 )
 from managers.camera_manager import CameraManager, CameraServiceError
@@ -341,6 +344,244 @@ def load_camera_profiles(camera_id: str, request: schemas.CameraProfilesRequest)
         )
 
 
+# Status codes of sensor-manager PTZ errors that are passed through to the client.
+PTZ_PASSTHROUGH_STATUS_CODES = (400, 401, 404, 409, 502)
+
+PTZ_RESPONSES: dict = {
+    400: {
+        "description": "Not a network camera, or the profile does not support PTZ.",
+        "model": schemas.MessageResponse,
+    },
+    401: {
+        "description": "The camera rejected the stored credentials.",
+        "model": schemas.MessageResponse,
+    },
+    404: {
+        "description": "Camera or profile not found, or camera not reachable.",
+        "model": schemas.MessageResponse,
+    },
+    409: {
+        "description": "Camera not authorized - load its profiles first.",
+        "model": schemas.MessageResponse,
+    },
+    500: {
+        "description": "Unexpected error or camera service unavailable.",
+        "model": schemas.MessageResponse,
+    },
+    502: {
+        "description": "The camera rejected the PTZ request.",
+        "model": schemas.MessageResponse,
+    },
+}
+
+
+@contextmanager
+def _ptz_errors(camera_id: str) -> Iterator[None]:
+    """Map errors of CameraManager PTZ calls to HTTP errors."""
+    try:
+        yield
+    except CameraServiceError as e:
+        logger.warning(
+            f"PTZ request for camera {camera_id} failed: HTTP {e.status_code} {e.detail}"
+        )
+        if e.status_code in PTZ_PASSTHROUGH_STATUS_CODES:
+            raise HTTPException(status_code=e.status_code, detail=e.detail)
+        raise HTTPException(status_code=500, detail=e.detail)
+    except Exception as e:
+        logger.error(f"PTZ request for camera {camera_id} failed: {e}", exc_info=True)
+        raise HTTPException(
+            status_code=500, detail="Unexpected error when controlling PTZ"
+        )
+
+
+def _ptz_limits_to_api(limits: InternalPTZLimits) -> schemas.PTZLimits:
+    return schemas.PTZLimits(
+        pan=schemas.PTZRange(min=limits.pan.min, max=limits.pan.max),
+        tilt=schemas.PTZRange(min=limits.tilt.min, max=limits.tilt.max),
+        zoom=schemas.PTZRange(min=limits.zoom.min, max=limits.zoom.max),
+    )
+
+
+def _ptz_vector(
+    vector: schemas.PTZPosition | schemas.PTZTranslation | schemas.PTZSpeed,
+) -> InternalPTZVector:
+    return InternalPTZVector(pan=vector.pan, tilt=vector.tilt, zoom=vector.zoom)
+
+
+@router.get(
+    "/{camera_id}/ptz/status",
+    operation_id="get_camera_ptz_status",
+    response_model=schemas.PTZStatus,
+    summary="Get camera PTZ status",
+    responses={
+        200: {"description": "Current PTZ status.", "model": schemas.PTZStatus},
+        **PTZ_RESPONSES,
+    },
+)
+def get_camera_ptz_status(
+    camera_id: str,
+    profile: Annotated[
+        Optional[str],
+        Query(
+            max_length=schemas.PTZ_PROFILE_NAME_MAX_LENGTH,
+            description="ONVIF profile name; by default the best profile is used if it "
+            "supports PTZ, otherwise the first PTZ-capable profile.",
+        ),
+    ] = None,
+):
+    """
+    **Get the pan/tilt/zoom position of an ONVIF network camera.**
+
+    ## Operation
+    Reads the PTZ status through sensor-manager, using the credentials supplied
+    earlier with `POST /cameras/{camera_id}/profiles`.
+
+    ## Path Parameters
+    - `camera_id` - Unique identifier of the camera (e.g., `"network-camera-192.168.1.100-80"`)
+
+    ## Query Parameters
+    - `profile` *(optional)* - ONVIF profile name
+
+    ## Response Codes
+
+    | Code | Description |
+    |------|-------------|
+    | 200 | `PTZStatus` - Current position and movement state |
+    | 400 | `MessageResponse` - Not a network camera, or the profile does not support PTZ |
+    | 401 | `MessageResponse` - The camera rejected the stored credentials |
+    | 404 | `MessageResponse` - Camera or profile not found, or camera not reachable |
+    | 409 | `MessageResponse` - Camera not authorized (profiles not loaded) |
+    | 422 | Validation error (value out of range, profile name too long) |
+    | 500 | `MessageResponse` - Unexpected error or camera service unavailable |
+    | 502 | `MessageResponse` - The camera rejected the PTZ request |
+
+    ## Example Response
+
+    ```json
+    {
+      "profile": "Profile_1",
+      "position": {"pan": 0.25, "tilt": -0.1, "zoom": 0.0},
+      "limits": {
+        "pan": {"min": -1.0, "max": 1.0},
+        "tilt": {"min": -1.0, "max": 1.0},
+        "zoom": {"min": 0.0, "max": 0.5}
+      },
+      "pan_tilt_move_status": "IDLE",
+      "zoom_move_status": "IDLE",
+      "error": null,
+      "utc_time": "2026-12-16T08:00:00Z"
+    }
+    ```
+    """
+    with _ptz_errors(camera_id):
+        status = CameraManager().get_ptz_status(camera_id, profile)
+    return schemas.PTZStatus(
+        profile=status.profile,
+        position=schemas.PTZVector(
+            pan=status.position.pan,
+            tilt=status.position.tilt,
+            zoom=status.position.zoom,
+        ),
+        limits=_ptz_limits_to_api(status.limits) if status.limits else None,
+        pan_tilt_move_status=status.pan_tilt_move_status,
+        zoom_move_status=status.zoom_move_status,
+        error=status.error,
+        utc_time=status.utc_time,
+    )
+
+
+@router.post(
+    "/{camera_id}/ptz/relative-move",
+    operation_id="camera_ptz_relative_move",
+    status_code=204,
+    summary="Move camera relative to its current PTZ position",
+    responses={204: {"description": "The camera accepted the move."}, **PTZ_RESPONSES},
+)
+def camera_ptz_relative_move(camera_id: str, request: schemas.PTZRelativeMoveRequest):
+    """
+    **Move an ONVIF network camera relative to its current PTZ position.**
+
+    ## Operation
+    Sends an ONVIF `RelativeMove` through sensor-manager. The call returns once the
+    camera has accepted the command; poll `GET /cameras/{camera_id}/ptz/status`
+    to follow the movement.
+
+    ## Request Body
+    **`PTZRelativeMoveRequest`** with:
+    - `translation` *(required)* - Offset of each axis in [-1, 1]
+    - `speed` *(optional)* - Speed of each axis in [0, 1]
+    - `profile` *(optional)* - ONVIF profile name
+
+    ## Response Codes
+
+    | Code | Description |
+    |------|-------------|
+    | 204 | The camera accepted the move |
+    | 400 | `MessageResponse` - Not a network camera, or the profile does not support PTZ |
+    | 401 | `MessageResponse` - The camera rejected the stored credentials |
+    | 404 | `MessageResponse` - Camera or profile not found, or camera not reachable |
+    | 409 | `MessageResponse` - Camera not authorized (profiles not loaded) |
+    | 422 | Validation error (value out of range, profile name too long) |
+    | 500 | `MessageResponse` - Unexpected error or camera service unavailable |
+    | 502 | `MessageResponse` - The camera rejected the PTZ request |
+    """
+    with _ptz_errors(camera_id):
+        CameraManager().ptz_relative_move(
+            camera_id,
+            _ptz_vector(request.translation),
+            _ptz_vector(request.speed) if request.speed else None,
+            request.profile,
+        )
+    return Response(status_code=204)
+
+
+@router.post(
+    "/{camera_id}/ptz/absolute-move",
+    operation_id="camera_ptz_absolute_move",
+    status_code=204,
+    summary="Move camera to an absolute PTZ position",
+    responses={204: {"description": "The camera accepted the move."}, **PTZ_RESPONSES},
+)
+def camera_ptz_absolute_move(camera_id: str, request: schemas.PTZAbsoluteMoveRequest):
+    """
+    **Move an ONVIF network camera to an absolute PTZ position.**
+
+    ## Operation
+    Sends an ONVIF `AbsoluteMove` through sensor-manager. The call returns once the
+    camera has accepted the command; poll `GET /cameras/{camera_id}/ptz/status`
+    to follow the movement.
+
+    ## Request Body
+    **`PTZAbsoluteMoveRequest`** with:
+    - `position` *(required)* - Pan and tilt in [-1, 1], zoom in [0, 1]; the camera may
+      allow only part of these ranges (`limits` of `GET /cameras/{camera_id}/ptz/status`),
+      and positions outside its limits are rejected with 400
+    - `speed` *(optional)* - Speed of each axis in [0, 1]
+    - `profile` *(optional)* - ONVIF profile name
+
+    ## Response Codes
+
+    | Code | Description |
+    |------|-------------|
+    | 204 | The camera accepted the move |
+    | 400 | `MessageResponse` - Not a network camera, or the profile does not support PTZ |
+    | 401 | `MessageResponse` - The camera rejected the stored credentials |
+    | 404 | `MessageResponse` - Camera or profile not found, or camera not reachable |
+    | 409 | `MessageResponse` - Camera not authorized (profiles not loaded) |
+    | 422 | Validation error (value out of range, profile name too long) |
+    | 500 | `MessageResponse` - Unexpected error or camera service unavailable |
+    | 502 | `MessageResponse` - The camera rejected the PTZ request |
+    """
+    with _ptz_errors(camera_id):
+        CameraManager().ptz_absolute_move(
+            camera_id,
+            _ptz_vector(request.position),
+            _ptz_vector(request.speed) if request.speed else None,
+            request.profile,
+        )
+    return Response(status_code=204)
+
+
 # ------------------------------------------------------------------
 # Conversion helpers: internal types -> API types
 #
@@ -370,6 +611,7 @@ def _internal_profile_to_api(
         encoding=profile.encoding,
         framerate=profile.framerate,
         bitrate=profile.bitrate,
+        ptz_supported=profile.ptz_supported,
     )
 
 

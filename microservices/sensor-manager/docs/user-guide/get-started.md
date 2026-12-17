@@ -46,6 +46,15 @@ REST API.
    curl http://localhost:8090/api/v1/sensors/network-camera-192.168.1.100-80/rtsp-url
    ```
 
+   For profiles with `"ptz_supported": true`, read the PTZ position and move the camera:
+
+   ```bash
+   curl http://localhost:8090/api/v1/sensors/network-camera-192.168.1.100-80/ptz/status
+   curl -X POST http://localhost:8090/api/v1/sensors/network-camera-192.168.1.100-80/ptz/relative-move \
+     -H "Content-Type: application/json" \
+     -d '{"translation": {"pan": 0.1}}'
+   ```
+
 5. Stop the service:
 
    ```bash
@@ -70,8 +79,11 @@ REST API.
 - ONVIF WS-Discovery sends a UDP multicast probe to `239.255.255.250:3702` and receives unicast
   replies, which do not pass Docker's bridge NAT. The container therefore uses
   `network_mode: host`, so the API is reachable on all host interfaces on `SENSOR_MANAGER_PORT`.
-  The API has no authentication and `GET /sensors/{sensor_id}/rtsp-url` returns stored camera
-  credentials: restrict access with a firewall, or set `SENSOR_MANAGER_HOST` to a specific address.
+  The API has no authentication, `GET /sensors/{sensor_id}/rtsp-url` returns stored camera
+  credentials and `/sensors/{sensor_id}/ptz/*` moves cameras: restrict access with a firewall, or
+  set `SENSOR_MANAGER_HOST` to a specific address.
+- ONVIF requests (profile loading and PTZ control) are HTTP requests to the camera and honor
+  `http_proxy` and `no_proxy`. When a proxy is configured, add the camera addresses to `no_proxy`.
 - GigE Vision discovery broadcasts a GVCP discovery command to UDP port `3956` on all host
   interfaces and also requires host networking.
 - Containers on a bridge network reach the service through the host gateway, for example with

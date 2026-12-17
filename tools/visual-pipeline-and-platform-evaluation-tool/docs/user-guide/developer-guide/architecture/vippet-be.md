@@ -189,10 +189,12 @@ Provides media input sources discovered by the `sensor-manager` microservice: lo
 RTSP URL to capture format and encoding). ONVIF credentials entered by the user are passed to
 `sensor-manager`, which keeps them in memory while the camera stays discovered; `get_rtsp_credentials()`
 fetches them (`GET /api/v1/sensors/{id}/rtsp-url`) when a pipeline starts, so that they are injected into
-`rtspsrc` as `user-id` / `user-pw` and never cached by ViPPET. Key methods: `discover_all_cameras()`,
-`get_camera_by_id()`, `load_camera_profiles()`, `get_rtsp_credentials()`,
-`get_usb_camera_details_by_device_path()`, `get_network_camera_details_by_rtsp_url()`,
-`get_encoding_for_rtsp_url()`.
+`rtspsrc` as `user-id` / `user-pw` and never cached by ViPPET. PTZ requests of the
+`/cameras/{camera_id}/ptz/*` endpoints are forwarded to `sensor-manager` (`/api/v1/sensors/{id}/ptz/*`),
+which controls the camera with the stored credentials. Key methods: `discover_all_cameras()`,
+`get_camera_by_id()`, `load_camera_profiles()`, `get_rtsp_credentials()`, `get_ptz_status()`,
+`ptz_relative_move()`, `ptz_absolute_move()`, `get_usb_camera_details_by_device_path()`,
+`get_network_camera_details_by_rtsp_url()`, `get_encoding_for_rtsp_url()`.
 
 Custom RTSP URLs that do not belong to a discovered camera are handled by `rtsp_utils.py`:
 `validate_rtsp_url()` rejects URLs that could alter the generated pipeline description (whitespace, `!`,

@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import logging
-from typing import Annotated, List, Optional
+from contextlib import contextmanager
+from typing import Annotated, Iterator, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
 from fastapi.responses import JSONResponse
@@ -18,9 +19,11 @@ from src.core.internal_types import (
     InternalCameraProfileInfo,
     InternalGigECameraDetails,
     InternalNetworkCameraDetails,
+    InternalPTZVector,
     InternalUSBCameraDetails,
 )
 from src.core.onvif import CameraAuthError, CameraUnreachableError
+from src.core.ptz import PTZNotSupportedError, PTZOperationError
 
 router = APIRouter()
 logger = logging.getLogger("api.routes.sensors")
@@ -190,6 +193,147 @@ def get_sensor_rtsp_url(
     return schemas.AuthenticatedRtspUrlResponse(profile=profile_name, rtsp_url=rtsp_url)
 
 
+PTZ_PROFILE_DESCRIPTION = (
+    "ONVIF profile name; when omitted, the best profile is used if it supports PTZ, "
+    "otherwise the first PTZ-capable profile."
+)
+
+PTZ_RESPONSES: dict = {
+    400: {
+        "model": schemas.MessageResponse,
+        "description": "Not a network sensor, or the profile does not support PTZ.",
+    },
+    401: {"model": schemas.MessageResponse, "description": "Stored credentials rejected."},
+    404: {
+        "model": schemas.MessageResponse,
+        "description": "Sensor or profile not found, or camera not reachable.",
+    },
+    409: {"model": schemas.MessageResponse, "description": "Profiles were not loaded."},
+    500: {"model": schemas.MessageResponse},
+    502: {"model": schemas.MessageResponse, "description": "Camera rejected the PTZ request."},
+}
+
+
+@contextmanager
+def _ptz_errors(sensor_id: str) -> Iterator[None]:
+    """Map PTZ errors of CameraManager to HTTP errors."""
+    try:
+        yield
+    except (ValueError, PTZNotSupportedError) as e:
+        raise HTTPException(status_code=400, detail=str(e)) from None
+    except CameraAuthError:
+        raise HTTPException(
+            status_code=401,
+            detail="Camera rejected the stored credentials - load its profiles again",
+        ) from None
+    except CredentialsNotAvailableError as e:
+        raise HTTPException(status_code=409, detail=str(e)) from None
+    except CameraNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e)) from None
+    except CameraUnreachableError:
+        raise HTTPException(status_code=404, detail="Camera not reachable") from None
+    except PTZOperationError as e:
+        raise HTTPException(status_code=502, detail=str(e)) from None
+    except Exception:
+        logger.error(f"PTZ request failed for sensor {sensor_id}", exc_info=True)
+        raise HTTPException(
+            status_code=500, detail="Unexpected error when controlling PTZ"
+        ) from None
+
+
+def _ptz_vector(
+    vector: schemas.PTZPosition | schemas.PTZTranslation | schemas.PTZSpeed,
+) -> InternalPTZVector:
+    return InternalPTZVector(pan=vector.pan, tilt=vector.tilt, zoom=vector.zoom)
+
+
+@router.get(
+    "/{sensor_id}/ptz/status",
+    operation_id="get_sensor_ptz_status",
+    response_model=schemas.PTZStatusResponse,
+    summary="Get the PTZ status of a network sensor",
+    responses=PTZ_RESPONSES,
+)
+def get_sensor_ptz_status(
+    sensor_id: SensorId,
+    manager: Manager,
+    profile: Annotated[
+        Optional[str],
+        Query(max_length=schemas.PROFILE_NAME_MAX_LENGTH, description=PTZ_PROFILE_DESCRIPTION),
+    ] = None,
+):
+    """
+    Read the current pan/tilt/zoom position and movement state of an ONVIF camera with the
+    credentials stored by `POST /sensors/{sensor_id}/profiles`.
+    """
+    with _ptz_errors(sensor_id):
+        profile_name, status = manager.get_ptz_status(sensor_id, profile)
+    return schemas.PTZStatusResponse(
+        profile=profile_name,
+        position=schemas.PTZVector(
+            pan=status.position.pan, tilt=status.position.tilt, zoom=status.position.zoom
+        ),
+        limits=schemas.PTZLimits(
+            pan=schemas.PTZRange(min=status.limits.pan.min, max=status.limits.pan.max),
+            tilt=schemas.PTZRange(min=status.limits.tilt.min, max=status.limits.tilt.max),
+            zoom=schemas.PTZRange(min=status.limits.zoom.min, max=status.limits.zoom.max),
+        ),
+        pan_tilt_move_status=status.pan_tilt_move_status,
+        zoom_move_status=status.zoom_move_status,
+        error=status.error,
+        utc_time=status.utc_time,
+    )
+
+
+@router.post(
+    "/{sensor_id}/ptz/relative-move",
+    operation_id="sensor_ptz_relative_move",
+    status_code=204,
+    summary="Move a network sensor relative to its current PTZ position",
+    responses=PTZ_RESPONSES,
+)
+def sensor_ptz_relative_move(
+    sensor_id: SensorId, request: schemas.PTZRelativeMoveRequest, manager: Manager
+):
+    """
+    Send an ONVIF `RelativeMove`. The call returns once the camera has accepted the command;
+    use `GET /sensors/{sensor_id}/ptz/status` to follow the movement.
+    """
+    with _ptz_errors(sensor_id):
+        manager.ptz_relative_move(
+            sensor_id,
+            _ptz_vector(request.translation),
+            _ptz_vector(request.speed) if request.speed else None,
+            request.profile,
+        )
+    return Response(status_code=204)
+
+
+@router.post(
+    "/{sensor_id}/ptz/absolute-move",
+    operation_id="sensor_ptz_absolute_move",
+    status_code=204,
+    summary="Move a network sensor to an absolute PTZ position",
+    responses=PTZ_RESPONSES,
+)
+def sensor_ptz_absolute_move(
+    sensor_id: SensorId, request: schemas.PTZAbsoluteMoveRequest, manager: Manager
+):
+    """
+    Send an ONVIF `AbsoluteMove`. The position must lie within the `limits` reported by
+    `GET /sensors/{sensor_id}/ptz/status` (400 otherwise). The call returns once the camera has
+    accepted the command; use `GET /sensors/{sensor_id}/ptz/status` to follow the movement.
+    """
+    with _ptz_errors(sensor_id):
+        manager.ptz_absolute_move(
+            sensor_id,
+            _ptz_vector(request.position),
+            _ptz_vector(request.speed) if request.speed else None,
+            request.profile,
+        )
+    return Response(status_code=204)
+
+
 def _internal_profile_to_api(profile: InternalCameraProfileInfo) -> schemas.CameraProfileInfo:
     return schemas.CameraProfileInfo(
         name=profile.name,
@@ -198,6 +342,7 @@ def _internal_profile_to_api(profile: InternalCameraProfileInfo) -> schemas.Came
         encoding=profile.encoding,
         framerate=profile.framerate,
         bitrate=profile.bitrate,
+        ptz_supported=profile.ptz_supported,
     )
 
 

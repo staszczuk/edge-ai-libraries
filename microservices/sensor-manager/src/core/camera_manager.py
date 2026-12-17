@@ -9,8 +9,15 @@ from urllib.parse import quote, urlsplit, urlunsplit
 from pydantic import SecretStr
 
 from src.core.gige import GigECameraDiscovery
-from src.core.internal_types import InternalCamera, InternalNetworkCameraDetails
+from src.core.internal_types import (
+    InternalCamera,
+    InternalCameraProfileInfo,
+    InternalNetworkCameraDetails,
+    InternalPTZStatus,
+    InternalPTZVector,
+)
 from src.core.onvif import NETWORK_CAMERA_ID_PREFIX, ONVIFCameraDiscovery
+from src.core.ptz import PTZControllerPool, PTZNotSupportedError, PTZTarget
 from src.core.usb import USBCameraDiscovery
 
 logger = logging.getLogger("camera_manager")
@@ -36,7 +43,7 @@ class CameraManager:
     """Keeps the list of discovered USB, ONVIF and GigE cameras, including loaded ONVIF profiles.
 
     ONVIF credentials of cameras with loaded profiles are kept in memory only, for as long as the
-    camera stays discovered, so that clients can obtain authenticated RTSP URLs.
+    camera stays discovered, so that clients can obtain authenticated RTSP URLs and control PTZ.
     """
 
     def __init__(
@@ -44,6 +51,7 @@ class CameraManager:
         usb_discovery: USBCameraDiscovery,
         onvif_discovery: ONVIFCameraDiscovery,
         gige_discovery: GigECameraDiscovery,
+        ptz_pool: Optional[PTZControllerPool] = None,
     ) -> None:
         self.usb_discovery = usb_discovery
         self.onvif_discovery = onvif_discovery
@@ -53,6 +61,7 @@ class CameraManager:
         self._gige_cameras: List[InternalCamera] = []
         # camera_id -> (username, password) of cameras with loaded profiles.
         self._credentials: Dict[str, Tuple[str, SecretStr]] = {}
+        self._ptz_pool = ptz_pool or PTZControllerPool()
         self._lock = threading.Lock()
 
     @staticmethod
@@ -99,6 +108,7 @@ class CameraManager:
                     for camera_id, creds in self._credentials.items()
                     if camera_id in present
                 }
+            self._ptz_pool.retain_cameras(present)
         except Exception as e:
             logger.error(f"Failed network camera discovery: {e}", exc_info=True)
 
@@ -168,8 +178,36 @@ class CameraManager:
                     self._network_cameras[i] = camera
                     self._credentials[camera_id] = (username, SecretStr(password))
                     break
+        # Sessions opened with the previous credentials or profile tokens are stale.
+        self._ptz_pool.invalidate(camera_id)
 
         return camera
+
+    def _get_authorized_camera(
+        self, camera_id: str
+    ) -> Tuple[InternalNetworkCameraDetails, Tuple[str, SecretStr]]:
+        """Return the details and stored credentials of a network camera with loaded profiles.
+
+        Raises:
+            ValueError: camera_id is not a network camera id.
+            CameraNotFoundError: the camera is not currently discovered.
+            CredentialsNotAvailableError: profiles of the camera were not loaded.
+        """
+        if not camera_id.startswith(NETWORK_CAMERA_ID_PREFIX):
+            raise ValueError("Invalid camera type - only network cameras supported")
+
+        self.discover_network_cameras()
+        with self._lock:
+            camera = next((c for c in self._network_cameras if c.device_id == camera_id), None)
+            credentials = self._credentials.get(camera_id)
+
+        if camera is None or not isinstance(camera.details, InternalNetworkCameraDetails):
+            raise CameraNotFoundError(f"Camera with ID '{camera_id}' not found")
+        if credentials is None or not camera.details.profiles:
+            raise CredentialsNotAvailableError(
+                f"Camera with ID '{camera_id}' is not authorized - load its profiles first"
+            )
+        return camera.details, credentials
 
     def get_authenticated_rtsp_url(
         self, camera_id: str, profile_name: Optional[str] = None
@@ -183,21 +221,7 @@ class CameraManager:
             CameraNotFoundError: the camera, the profile or its RTSP URL does not exist.
             CredentialsNotAvailableError: profiles of the camera were not loaded.
         """
-        if not camera_id.startswith(NETWORK_CAMERA_ID_PREFIX):
-            raise ValueError("Invalid camera type - only network cameras supported")
-
-        self.discover_network_cameras()
-        with self._lock:
-            camera = next((c for c in self._network_cameras if c.device_id == camera_id), None)
-            credentials = self._credentials.get(camera_id)
-
-        if camera is None or not isinstance(camera.details, InternalNetworkCameraDetails):
-            raise CameraNotFoundError(f"Camera with ID '{camera_id}' not found")
-        details = camera.details
-        if credentials is None or not details.profiles:
-            raise CredentialsNotAvailableError(
-                f"Camera with ID '{camera_id}' is not authorized - load its profiles first"
-            )
+        details, credentials = self._get_authorized_camera(camera_id)
 
         if profile_name is None:
             profile = details.best_profile
@@ -212,3 +236,79 @@ class CameraManager:
         return profile.name, build_authenticated_rtsp_url(
             profile.rtsp_url, username, password.get_secret_value()
         )
+
+    def _resolve_ptz_target(self, camera_id: str, profile_name: Optional[str]) -> PTZTarget:
+        """Select the PTZ profile of an authorized camera.
+
+        Without ``profile_name`` the best profile is used if it supports PTZ, otherwise the first
+        PTZ-capable profile.
+
+        Raises:
+            ValueError: camera_id is not a network camera id.
+            CameraNotFoundError: the camera or the named profile does not exist.
+            CredentialsNotAvailableError: profiles of the camera were not loaded.
+            PTZNotSupportedError: the camera or the named profile does not support PTZ.
+        """
+        details, (username, password) = self._get_authorized_camera(camera_id)
+
+        profile: Optional[InternalCameraProfileInfo]
+        if profile_name is None:
+            best = details.best_profile
+            if best is not None and best.ptz_supported:
+                profile = best
+            else:
+                profile = next((p for p in details.profiles if p.ptz_supported), None)
+            if profile is None:
+                raise PTZNotSupportedError(f"Camera with ID '{camera_id}' does not support PTZ")
+        else:
+            profile = next((p for p in details.profiles if p.name == profile_name), None)
+            if profile is None:
+                raise CameraNotFoundError(f"Profile not found for camera with ID '{camera_id}'")
+            if not profile.ptz_supported:
+                raise PTZNotSupportedError(f"Profile '{profile.name}' does not support PTZ")
+        if not profile.token:
+            raise PTZNotSupportedError(f"Profile '{profile.name}' has no ONVIF profile token")
+
+        return PTZTarget(
+            camera_id=camera_id,
+            hostname=details.ip,
+            port=details.port,
+            profile_name=profile.name,
+            profile_token=profile.token,
+            ptz_configuration_token=profile.ptz_configuration_token,
+            username=username,
+            password=password,
+        )
+
+    def get_ptz_status(
+        self, camera_id: str, profile_name: Optional[str] = None
+    ) -> Tuple[str, InternalPTZStatus]:
+        """Return ``(profile name, PTZ status)`` of an authorized PTZ camera.
+
+        Raises:
+            The errors of ``_resolve_ptz_target`` and ``PTZControllerPool`` operations.
+        """
+        target = self._resolve_ptz_target(camera_id, profile_name)
+        return target.profile_name, self._ptz_pool.get_status(target)
+
+    def ptz_relative_move(
+        self,
+        camera_id: str,
+        translation: InternalPTZVector,
+        speed: Optional[InternalPTZVector] = None,
+        profile_name: Optional[str] = None,
+    ) -> None:
+        """Move an authorized PTZ camera relative to its current position."""
+        target = self._resolve_ptz_target(camera_id, profile_name)
+        self._ptz_pool.relative_move(target, translation, speed)
+
+    def ptz_absolute_move(
+        self,
+        camera_id: str,
+        position: InternalPTZVector,
+        speed: Optional[InternalPTZVector] = None,
+        profile_name: Optional[str] = None,
+    ) -> None:
+        """Move an authorized PTZ camera to an absolute position."""
+        target = self._resolve_ptz_target(camera_id, profile_name)
+        self._ptz_pool.absolute_move(target, position, speed)

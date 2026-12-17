@@ -5,7 +5,7 @@ import logging
 import threading
 from typing import List, Optional, Tuple
 
-from dlstreamer.onvif import discover_onvif_cameras, read_camera_profiles
+from dlstreamer.onvif import discover_onvif_cameras, is_ptz_profile, read_camera_profiles
 
 from src.core.internal_types import (
     InternalCamera,
@@ -71,7 +71,7 @@ def parse_network_camera_id(camera_id: str) -> Tuple[str, int]:
     return parts[0], port
 
 
-def _classify_error(error: str) -> Exception:
+def classify_error(error: str) -> Exception:
     lowered = error.lower()
     if any(marker in lowered for marker in _AUTH_ERROR_MARKERS):
         return CameraAuthError(error)
@@ -96,6 +96,9 @@ def _to_profile_info(profile) -> InternalCameraProfileInfo:
         encoding=profile.vec_encoding,
         framerate=profile.vec_framerate_limit,
         bitrate=profile.vec_bitrate_limit,
+        token=profile.token or None,
+        ptz_configuration_token=profile.ptz_token or None,
+        ptz_supported=is_ptz_profile(profile),
     )
 
 
@@ -196,7 +199,7 @@ class ONVIFCameraDiscovery:
             raise RuntimeError(f"No response from ONVIF profile reader for {hostname}:{port}")
         if not result.ok:
             logger.warning(f"Failed to load profiles from {hostname}:{port}: {result.error}")
-            raise _classify_error(result.error or "")
+            raise classify_error(result.error or "")
 
         profile_infos = [_to_profile_info(p) for p in result.profiles]
         logger.debug(f"Loaded {len(profile_infos)} profile(s) from {hostname}:{port}")

@@ -16,10 +16,15 @@ from src.core.internal_types import (
     InternalGigECameraDetails,
     InternalGigECapture,
     InternalNetworkCameraDetails,
+    InternalPTZLimits,
+    InternalPTZRange,
+    InternalPTZStatus,
+    InternalPTZVector,
     InternalUSBCameraDetails,
     InternalV4L2BestCapture,
 )
 from src.core.onvif import CameraAuthError, CameraUnreachableError
+from src.core.ptz import PTZNotSupportedError, PTZOperationError, PTZOutOfRangeError
 
 NET_ID = "network-camera-192.168.1.100-80"
 CREDS = {"username": "admin", "password": "secret"}
@@ -163,6 +168,8 @@ def test_load_sensor_profiles(client, manager):
         encoding="H264",
         framerate=30,
         bitrate=4096,
+        token="main-token",
+        ptz_supported=True,
     )
     manager.load_camera_profiles.return_value = _net_camera([profile])
 
@@ -172,6 +179,8 @@ def test_load_sensor_profiles(client, manager):
     details = response.json()["camera"]["details"]
     assert details["best_profile"]["rtsp_url"] == "rtsp://192.168.1.100:554/main"
     assert details["profiles"][0]["resolution"] == "1920x1080"
+    assert details["profiles"][0]["ptz_supported"] is True
+    assert "token" not in details["profiles"][0]
     assert "secret" not in response.text
     manager.load_camera_profiles.assert_called_once_with(NET_ID, "admin", "secret")
 
@@ -248,3 +257,112 @@ def test_get_sensor_rtsp_url_validates_profile(client, manager):
     response = client.get(f"/api/v1/sensors/{NET_ID}/rtsp-url", params={"profile": "x" * 257})
     assert response.status_code == 422
     manager.get_authenticated_rtsp_url.assert_not_called()
+
+
+PTZ_URL = f"/api/v1/sensors/{NET_ID}/ptz"
+
+
+def test_get_sensor_ptz_status(client, manager):
+    manager.get_ptz_status.return_value = (
+        "Main",
+        InternalPTZStatus(
+            position=InternalPTZVector(pan=0.5, tilt=-0.5, zoom=0.25),
+            limits=InternalPTZLimits(
+                pan=InternalPTZRange(-1.0, 1.0),
+                tilt=InternalPTZRange(-1.0, 1.0),
+                zoom=InternalPTZRange(0.0, 0.5),
+            ),
+            pan_tilt_move_status="IDLE",
+            zoom_move_status="IDLE",
+        ),
+    )
+
+    response = client.get(f"{PTZ_URL}/status", params={"profile": "Main"})
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "profile": "Main",
+        "position": {"pan": 0.5, "tilt": -0.5, "zoom": 0.25},
+        "limits": {
+            "pan": {"min": -1.0, "max": 1.0},
+            "tilt": {"min": -1.0, "max": 1.0},
+            "zoom": {"min": 0.0, "max": 0.5},
+        },
+        "pan_tilt_move_status": "IDLE",
+        "zoom_move_status": "IDLE",
+        "error": None,
+        "utc_time": None,
+    }
+    manager.get_ptz_status.assert_called_once_with(NET_ID, "Main")
+
+
+def test_sensor_ptz_relative_move(client, manager):
+    response = client.post(f"{PTZ_URL}/relative-move", json={"translation": {"pan": -0.1}})
+
+    assert response.status_code == 204
+    manager.ptz_relative_move.assert_called_once_with(
+        NET_ID, InternalPTZVector(pan=-0.1, tilt=0.0, zoom=0.0), None, None
+    )
+
+
+def test_sensor_ptz_absolute_move(client, manager):
+    body = {
+        "profile": "Main",
+        "position": {"pan": 1, "tilt": -1, "zoom": 0},
+        "speed": {"pan": 0.5, "tilt": 0.5, "zoom": 1},
+    }
+
+    response = client.post(f"{PTZ_URL}/absolute-move", json=body)
+
+    assert response.status_code == 204
+    manager.ptz_absolute_move.assert_called_once_with(
+        NET_ID,
+        InternalPTZVector(pan=1, tilt=-1, zoom=0),
+        InternalPTZVector(pan=0.5, tilt=0.5, zoom=1),
+        "Main",
+    )
+
+
+@pytest.mark.parametrize(
+    ("path", "body"),
+    [
+        ("relative-move", {}),
+        ("relative-move", {"translation": {"pan": 1.5}}),
+        ("relative-move", {"translation": {"zoom": "nan"}}),
+        ("relative-move", {"translation": {}, "speed": {"pan": -0.1, "tilt": 0, "zoom": 0}}),
+        ("relative-move", {"translation": {}, "profile": "x" * 257}),
+        ("absolute-move", {"position": {"pan": 0, "tilt": 0}}),
+        ("absolute-move", {"position": {"pan": 0, "tilt": 0, "zoom": -0.1}}),
+        ("absolute-move", {"position": {"pan": 0, "tilt": "inf", "zoom": 0}}),
+    ],
+)
+def test_sensor_ptz_move_validates_body(client, manager, path, body):
+    assert client.post(f"{PTZ_URL}/{path}", json=body).status_code == 422
+    manager.ptz_relative_move.assert_not_called()
+    manager.ptz_absolute_move.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("error", "status", "detail"),
+    [
+        (ValueError("Invalid camera type"), 400, "Invalid camera type"),
+        (PTZNotSupportedError("does not support PTZ"), 400, "does not support PTZ"),
+        (PTZOutOfRangeError("Zoom must be between 0 and 0.5"), 400, "Zoom must be between"),
+        (CameraAuthError("Sender not Authorized"), 401, "rejected the stored credentials"),
+        (CameraNotFoundError("not found"), 404, "not found"),
+        (CameraUnreachableError("timed out"), 404, "Camera not reachable"),
+        (CredentialsNotAvailableError("not authorized"), 409, "not authorized"),
+        (PTZOperationError("Camera rejected the PTZ request"), 502, "rejected the PTZ request"),
+        (RuntimeError("boom"), 500, "Unexpected error"),
+    ],
+)
+def test_sensor_ptz_errors(client, manager, error, status, detail):
+    manager.get_ptz_status.side_effect = error
+    manager.ptz_relative_move.side_effect = error
+
+    for response in (
+        client.get(f"{PTZ_URL}/status"),
+        client.post(f"{PTZ_URL}/relative-move", json={"translation": {"pan": 0.1}}),
+    ):
+        assert response.status_code == status
+        assert detail in response.json()["detail"]

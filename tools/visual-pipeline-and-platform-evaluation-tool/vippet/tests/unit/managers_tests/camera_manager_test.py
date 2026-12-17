@@ -11,6 +11,8 @@ from internal_types import (
     InternalCameraType,
     InternalGigECameraDetails,
     InternalNetworkCameraDetails,
+    InternalPTZRange,
+    InternalPTZVector,
     InternalUSBCameraDetails,
 )
 from managers.camera_manager import CameraManager, CameraServiceError
@@ -45,6 +47,7 @@ MAIN_PROFILE = {
     "encoding": "H265",
     "framerate": 30,
     "bitrate": 4096,
+    "ptz_supported": True,
 }
 NET_CAMERA_WITH_PROFILES = {
     **NET_CAMERA,
@@ -103,6 +106,7 @@ class TestCameraManager(unittest.TestCase):
                 "rtsp_url": "rtsp://ad%40min:p%3A%2F%40%20w@192.168.1.100:554/main",
             },
         )
+        self.ptz_response = httpx.Response(204)
         self.manager = CameraManager()
         self.manager._transport = httpx.MockTransport(self._handle)
 
@@ -117,6 +121,8 @@ class TestCameraManager(unittest.TestCase):
             return self.profiles_response
         if request.method == "GET" and request.url.path.endswith("/rtsp-url"):
             return self.rtsp_url_response
+        if "/ptz/" in request.url.path:
+            return self.ptz_response
         return httpx.Response(404, json={"detail": "not found"})
 
     def _fail_transport(self, request: httpx.Request) -> httpx.Response:
@@ -317,6 +323,98 @@ class TestCameraManager(unittest.TestCase):
         self.assertEqual(
             self.requests[-1].url.raw_path,
             b"/api/v1/sensors/network-camera-a%2Fb-80/profiles",
+        )
+
+    def test_profiles_report_ptz_support(self):
+        camera = self.manager.load_camera_profiles(NET_ID, "admin", "secret")
+        details = cast(InternalNetworkCameraDetails, camera.details)
+        self.assertTrue(details.profiles[0].ptz_supported)
+
+    def test_get_ptz_status(self):
+        self.ptz_response = httpx.Response(
+            200,
+            json={
+                "profile": "Main",
+                "position": {"pan": 0.5, "tilt": -0.5, "zoom": 0.25},
+                "limits": {
+                    "pan": {"min": -1.0, "max": 1.0},
+                    "tilt": {"min": -1.0, "max": 1.0},
+                    "zoom": {"min": 0.0, "max": 0.5},
+                },
+                "pan_tilt_move_status": "IDLE",
+                "zoom_move_status": None,
+                "error": None,
+                "utc_time": None,
+            },
+        )
+
+        status = self.manager.get_ptz_status("network-camera-a/b-80", "Main")
+
+        request = self.requests[-1]
+        self.assertEqual(
+            request.url.raw_path,
+            b"/api/v1/sensors/network-camera-a%2Fb-80/ptz/status?profile=Main",
+        )
+        self.assertEqual(status.profile, "Main")
+        self.assertEqual(status.position, InternalPTZVector(0.5, -0.5, 0.25))
+        self.assertEqual(status.pan_tilt_move_status, "IDLE")
+        assert status.limits is not None
+        self.assertEqual(status.limits.zoom, InternalPTZRange(0.0, 0.5))
+
+        self.manager.get_ptz_status(NET_ID)
+        self.assertEqual(self.requests[-1].url.query, b"")
+
+    def test_ptz_moves_send_vectors(self):
+        self.manager.ptz_relative_move(NET_ID, InternalPTZVector(pan=0.1))
+        self.manager.ptz_absolute_move(
+            NET_ID,
+            InternalPTZVector(0, 0, 0.5),
+            InternalPTZVector(1, 1, 1),
+            "Main",
+        )
+
+        relative, absolute = self.requests[-2:]
+        self.assertEqual(
+            relative.url.path, f"/api/v1/sensors/{NET_ID}/ptz/relative-move"
+        )
+        self.assertEqual(
+            json.loads(relative.content),
+            {"translation": {"pan": 0.1, "tilt": 0.0, "zoom": 0.0}},
+        )
+        self.assertEqual(
+            absolute.url.path, f"/api/v1/sensors/{NET_ID}/ptz/absolute-move"
+        )
+        self.assertEqual(
+            json.loads(absolute.content),
+            {
+                "position": {"pan": 0, "tilt": 0, "zoom": 0.5},
+                "speed": {"pan": 1, "tilt": 1, "zoom": 1},
+                "profile": "Main",
+            },
+        )
+
+    def test_ptz_errors(self):
+        self.ptz_response = httpx.Response(
+            409, json={"detail": "Camera is not authorized"}
+        )
+        with self.assertRaises(CameraServiceError) as ctx:
+            self.manager.ptz_relative_move(NET_ID, InternalPTZVector(pan=0.1))
+        self.assertEqual(
+            (ctx.exception.status_code, ctx.exception.detail),
+            (409, "Camera is not authorized"),
+        )
+
+        self.ptz_response = httpx.Response(200, json={"profile": "Main"})
+        with self.assertRaises(CameraServiceError) as ctx:
+            self.manager.get_ptz_status(NET_ID)
+        self.assertEqual(ctx.exception.detail, "Invalid response from camera service")
+
+        self.manager._transport = httpx.MockTransport(self._fail_transport)
+        with self.assertRaises(CameraServiceError) as ctx:
+            self.manager.ptz_absolute_move(NET_ID, InternalPTZVector())
+        self.assertEqual(
+            (ctx.exception.status_code, ctx.exception.detail),
+            (500, "Camera service unavailable"),
         )
 
 

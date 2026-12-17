@@ -13,7 +13,14 @@ from internal_types import (
     InternalCameraProfileInfo,
     InternalGigECameraDetails,
     InternalGigECapture,
+    InternalPTZLimits,
+    InternalPTZRange,
+    InternalPTZStatus,
+    InternalPTZVector,
 )
+
+PTZ_URL = "/cameras/network-camera-192.168.1.100-80/ptz"
+NET_ID = "network-camera-192.168.1.100-80"
 
 
 class TestCamerasAPI(unittest.TestCase):
@@ -679,6 +686,117 @@ class TestCamerasAPI(unittest.TestCase):
         # Assert: FastAPI validation should reject the request
         self.assertEqual(response.status_code, 422)
         mock_manager.load_camera_profiles.assert_not_called()
+
+    @patch("api.routes.cameras.CameraManager")
+    def test_get_camera_ptz_status(self, mock_camera_manager_cls):
+        mock_manager = mock_camera_manager_cls.return_value
+        mock_manager.get_ptz_status.return_value = InternalPTZStatus(
+            profile="Main",
+            position=InternalPTZVector(pan=0.5, tilt=-0.5, zoom=0.25),
+            limits=InternalPTZLimits(
+                pan=InternalPTZRange(-1.0, 1.0),
+                tilt=InternalPTZRange(-1.0, 1.0),
+                zoom=InternalPTZRange(0.0, 0.5),
+            ),
+            pan_tilt_move_status="IDLE",
+        )
+
+        response = self.client.get(f"{PTZ_URL}/status", params={"profile": "Main"})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.json(),
+            {
+                "profile": "Main",
+                "position": {"pan": 0.5, "tilt": -0.5, "zoom": 0.25},
+                "limits": {
+                    "pan": {"min": -1.0, "max": 1.0},
+                    "tilt": {"min": -1.0, "max": 1.0},
+                    "zoom": {"min": 0.0, "max": 0.5},
+                },
+                "pan_tilt_move_status": "IDLE",
+                "zoom_move_status": None,
+                "error": None,
+                "utc_time": None,
+            },
+        )
+        mock_manager.get_ptz_status.assert_called_once_with(NET_ID, "Main")
+
+    @patch("api.routes.cameras.CameraManager")
+    def test_camera_ptz_moves(self, mock_camera_manager_cls):
+        mock_manager = mock_camera_manager_cls.return_value
+
+        relative = self.client.post(
+            f"{PTZ_URL}/relative-move", json={"translation": {"tilt": 0.1}}
+        )
+        absolute = self.client.post(
+            f"{PTZ_URL}/absolute-move",
+            json={
+                "profile": "Main",
+                "position": {"pan": -1, "tilt": 1, "zoom": 1},
+                "speed": {"pan": 0.5, "tilt": 0.5, "zoom": 0.5},
+            },
+        )
+
+        self.assertEqual((relative.status_code, absolute.status_code), (204, 204))
+        mock_manager.ptz_relative_move.assert_called_once_with(
+            NET_ID, InternalPTZVector(pan=0, tilt=0.1, zoom=0), None, None
+        )
+        mock_manager.ptz_absolute_move.assert_called_once_with(
+            NET_ID,
+            InternalPTZVector(pan=-1, tilt=1, zoom=1),
+            InternalPTZVector(pan=0.5, tilt=0.5, zoom=0.5),
+            "Main",
+        )
+
+    @patch("api.routes.cameras.CameraManager")
+    def test_camera_ptz_move_validates_body(self, mock_camera_manager_cls):
+        mock_manager = mock_camera_manager_cls.return_value
+        for path, body in [
+            ("relative-move", {}),
+            ("relative-move", {"translation": {"pan": -1.5}}),
+            ("relative-move", {"translation": {}, "profile": "x" * 257}),
+            ("absolute-move", {"position": {"pan": 0, "tilt": 0, "zoom": 1.5}}),
+            (
+                "absolute-move",
+                {
+                    "position": {"pan": 0, "tilt": 0, "zoom": 0},
+                    "speed": {"pan": 2, "tilt": 0, "zoom": 0},
+                },
+            ),
+        ]:
+            with self.subTest(path=path, body=body):
+                response = self.client.post(f"{PTZ_URL}/{path}", json=body)
+                self.assertEqual(response.status_code, 422)
+        mock_manager.ptz_relative_move.assert_not_called()
+        mock_manager.ptz_absolute_move.assert_not_called()
+
+    @patch("api.routes.cameras.CameraManager")
+    def test_camera_ptz_errors(self, mock_camera_manager_cls):
+        mock_manager = mock_camera_manager_cls.return_value
+        for error, status in [
+            (CameraServiceError(400, "does not support PTZ"), 400),
+            (CameraServiceError(401, "rejected the stored credentials"), 401),
+            (CameraServiceError(404, "Camera not reachable"), 404),
+            (CameraServiceError(409, "not authorized"), 409),
+            (CameraServiceError(502, "Camera rejected the PTZ request"), 502),
+            (CameraServiceError(422, "Invalid camera request"), 500),
+            (CameraServiceError(500, "Camera service unavailable"), 500),
+        ]:
+            with self.subTest(status=error.status_code):
+                mock_manager.get_ptz_status.side_effect = error
+                response = self.client.get(f"{PTZ_URL}/status")
+                self.assertEqual(response.status_code, status)
+                self.assertEqual(response.json()["detail"], error.detail)
+
+        mock_manager.ptz_relative_move.side_effect = RuntimeError("boom")
+        response = self.client.post(
+            f"{PTZ_URL}/relative-move", json={"translation": {"pan": 0.1}}
+        )
+        self.assertEqual(response.status_code, 500)
+        self.assertEqual(
+            response.json()["detail"], "Unexpected error when controlling PTZ"
+        )
 
 
 if __name__ == "__main__":

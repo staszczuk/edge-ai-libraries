@@ -20,10 +20,13 @@ READ_PROFILES = "src.core.onvif.read_camera_profiles"
 CAMERA_ID = "network-camera-192.168.1.100-80"
 
 
-def _profile(name, rtsp_url, width=1920, height=1080, encoding="H264", fps=30, bitrate=4096):
+def _profile(
+    name, rtsp_url, width=1920, height=1080, encoding="H264", fps=30, bitrate=4096, ptz_token=""
+):
     return ONVIFProfile(
         name=name,
         token=f"{name}-token",
+        ptz_token=ptz_token,
         rtsp_url=rtsp_url,
         vec_encoding=encoding,
         vec_resolution={"width": width, "height": height} if width else {},
@@ -145,6 +148,30 @@ def test_load_camera_profiles_maps_profiles_and_selects_best(mock_read):
     assert details.best_profile is not None
     assert details.best_profile.name == "Main"
     assert not hasattr(details, "password")
+
+
+@patch(READ_PROFILES)
+def test_load_camera_profiles_maps_token_and_ptz_support(mock_read):
+    mock_read.return_value = iter(
+        [
+            CameraProfilesResult(
+                hostname="192.168.1.100",
+                port=80,
+                profiles=[
+                    _profile("Main", "rtsp://192.168.1.100:554/main", ptz_token="ptz-0"),
+                    _profile("Sub", "rtsp://192.168.1.100:554/sub"),
+                ],
+            )
+        ]
+    )
+
+    camera = ONVIFCameraDiscovery().load_camera_profiles(CAMERA_ID, "admin", "secret")
+
+    profiles = cast(InternalNetworkCameraDetails, camera.details).profiles
+    assert [(p.token, p.ptz_configuration_token, p.ptz_supported) for p in profiles] == [
+        ("Main-token", "ptz-0", True),
+        ("Sub-token", None, False),
+    ]
 
 
 @patch(READ_PROFILES)

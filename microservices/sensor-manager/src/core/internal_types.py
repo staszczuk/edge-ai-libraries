@@ -47,6 +47,10 @@ class InternalCameraProfileInfo:
     encoding: Optional[str] = None
     framerate: Optional[int] = None
     bitrate: Optional[int] = None
+    # ONVIF profile and PTZ configuration tokens used by PTZ operations; not exposed by the API.
+    token: Optional[str] = None
+    ptz_configuration_token: Optional[str] = None
+    ptz_supported: bool = False
 
 
 @dataclass
@@ -72,6 +76,38 @@ class InternalGigECameraDetails:
     model: Optional[str] = None
     serial: Optional[str] = None
     current_capture: Optional[InternalGigECapture] = None
+
+
+@dataclass
+class InternalPTZVector:
+    pan: float = 0.0
+    tilt: float = 0.0
+    zoom: float = 0.0
+
+
+@dataclass
+class InternalPTZRange:
+    min: float
+    max: float
+
+
+@dataclass
+class InternalPTZLimits:
+    """Absolute position range of each axis allowed by the PTZ configuration."""
+
+    pan: InternalPTZRange
+    tilt: InternalPTZRange
+    zoom: InternalPTZRange
+
+
+@dataclass
+class InternalPTZStatus:
+    position: InternalPTZVector
+    limits: InternalPTZLimits
+    pan_tilt_move_status: Optional[str] = None
+    zoom_move_status: Optional[str] = None
+    error: Optional[str] = None
+    utc_time: Optional[str] = None
 
 
 @dataclass

@@ -4038,6 +4038,7 @@ class CameraProfileInfo(BaseModel):
     - `encoding` - Video encoding format (e.g., "H264", "MPEG4")
     - `framerate` - Frame rate limit
     - `bitrate` - Bitrate limit
+    - `ptz_supported` - Whether the profile supports PTZ control
 
     ### Example
     ```json
@@ -4047,7 +4048,8 @@ class CameraProfileInfo(BaseModel):
       "resolution": "1920x1080",
       "encoding": "H264",
       "framerate": 30,
-      "bitrate": 4096
+      "bitrate": 4096,
+      "ptz_supported": true
     }
     ```
     """
@@ -4058,6 +4060,167 @@ class CameraProfileInfo(BaseModel):
     encoding: Optional[str] = None
     framerate: Optional[int] = None
     bitrate: Optional[int] = None
+    ptz_supported: bool = Field(
+        default=False,
+        description="Whether the profile supports PTZ control (see `/cameras/{camera_id}/ptz/*`).",
+    )
+
+
+# Maximum length of an ONVIF profile name accepted by PTZ requests (as in sensor-manager).
+PTZ_PROFILE_NAME_MAX_LENGTH = 256
+
+
+class PTZVector(BaseModel):
+    """
+    **Pan/tilt/zoom values reported by the camera.**
+
+    Values are in the ONVIF generic coordinate space: pan and tilt in [-1, 1],
+    zoom in [0, 1] (0 = widest).
+    """
+
+    pan: float
+    tilt: float
+    zoom: float
+
+
+class PTZPosition(BaseModel):
+    """
+    **Absolute PTZ position.**
+
+    ## Attributes
+    - `pan` - Pan position in [-1, 1]
+    - `tilt` - Tilt position in [-1, 1]
+    - `zoom` - Zoom position in [0, 1] (0 = widest)
+    """
+
+    pan: float = Field(..., ge=-1.0, le=1.0)
+    tilt: float = Field(..., ge=-1.0, le=1.0)
+    zoom: float = Field(..., ge=0.0, le=1.0)
+
+
+class PTZTranslation(BaseModel):
+    """
+    **Offset from the current PTZ position.**
+
+    Each axis is in [-1, 1]; omitted axes do not move.
+    """
+
+    pan: float = Field(default=0.0, ge=-1.0, le=1.0)
+    tilt: float = Field(default=0.0, ge=-1.0, le=1.0)
+    zoom: float = Field(default=0.0, ge=-1.0, le=1.0)
+
+
+class PTZSpeed(BaseModel):
+    """
+    **PTZ movement speed of each axis in [0, 1].**
+    """
+
+    pan: float = Field(..., ge=0.0, le=1.0)
+    tilt: float = Field(..., ge=0.0, le=1.0)
+    zoom: float = Field(..., ge=0.0, le=1.0)
+
+
+class PTZRange(BaseModel):
+    """
+    **Allowed range of a PTZ axis.**
+    """
+
+    min: float
+    max: float
+
+
+class PTZLimits(BaseModel):
+    """
+    **Absolute position limits of the PTZ configuration of a profile.**
+
+    Cameras may restrict the generic ranges, for example limit zoom to the optical range.
+    Absolute moves outside these limits are rejected.
+    """
+
+    pan: PTZRange
+    tilt: PTZRange
+    zoom: PTZRange
+
+
+class PTZStatus(BaseModel):
+    """
+    **PTZ position and movement state of an ONVIF camera profile.**
+
+    ## Attributes
+    - `profile` - ONVIF profile name the status was read for
+    - `position` - Current pan/tilt/zoom position
+    - `limits` - Allowed absolute positions of each axis; null if not reported
+    - `pan_tilt_move_status` - `IDLE`, `MOVING` or `UNKNOWN`; null if not reported
+    - `zoom_move_status` - `IDLE`, `MOVING` or `UNKNOWN`; null if not reported
+    - `error` - Error reported by the camera, if any
+    - `utc_time` - Camera timestamp of the status
+
+    ### Example
+    ```json
+    {
+      "profile": "Profile_1",
+      "position": {"pan": 0.25, "tilt": -0.1, "zoom": 0.0},
+      "limits": {
+        "pan": {"min": -1.0, "max": 1.0},
+        "tilt": {"min": -1.0, "max": 1.0},
+        "zoom": {"min": 0.0, "max": 0.5}
+      },
+      "pan_tilt_move_status": "IDLE",
+      "zoom_move_status": "IDLE",
+      "error": null,
+      "utc_time": "2026-12-16T08:00:00Z"
+    }
+    ```
+    """
+
+    profile: str
+    position: PTZVector
+    limits: Optional[PTZLimits] = None
+    pan_tilt_move_status: Optional[str] = None
+    zoom_move_status: Optional[str] = None
+    error: Optional[str] = None
+    utc_time: Optional[str] = None
+
+
+class PTZRelativeMoveRequest(BaseModel):
+    """
+    **Request model for a relative PTZ move.**
+
+    ## Attributes
+    - `profile` - Optional ONVIF profile name; by default the best profile is used if
+      it supports PTZ, otherwise the first PTZ-capable profile
+    - `translation` - Offset from the current position
+    - `speed` - Optional movement speed; the camera default is used when omitted
+
+    ### Example
+    ```json
+    {"translation": {"pan": 0.1, "tilt": 0.0, "zoom": 0.0}}
+    ```
+    """
+
+    profile: Optional[str] = Field(default=None, max_length=PTZ_PROFILE_NAME_MAX_LENGTH)
+    translation: PTZTranslation
+    speed: Optional[PTZSpeed] = None
+
+
+class PTZAbsoluteMoveRequest(BaseModel):
+    """
+    **Request model for an absolute PTZ move.**
+
+    ## Attributes
+    - `profile` - Optional ONVIF profile name (default as for relative moves)
+    - `position` - Target position
+    - `speed` - Optional movement speed; the camera default is used when omitted
+
+    ### Example
+    ```json
+    {"position": {"pan": 0.0, "tilt": 0.0, "zoom": 0.5}}
+    ```
+    """
+
+    profile: Optional[str] = Field(default=None, max_length=PTZ_PROFILE_NAME_MAX_LENGTH)
+    position: PTZPosition
+    speed: Optional[PTZSpeed] = None
 
 
 class CameraAuthResponse(BaseModel):

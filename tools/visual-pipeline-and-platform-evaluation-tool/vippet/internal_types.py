@@ -1173,6 +1173,7 @@ class InternalCameraProfileInfo:
         encoding: Video encoding format (e.g. "H264", "MPEG4").
         framerate: Frame rate limit.
         bitrate: Bitrate limit.
+        ptz_supported: Whether the profile has a PTZ configuration.
     """
 
     name: str
@@ -1181,6 +1182,77 @@ class InternalCameraProfileInfo:
     encoding: Optional[str] = None
     framerate: Optional[int] = None
     bitrate: Optional[int] = None
+    ptz_supported: bool = False
+
+
+@dataclass
+class InternalPTZVector:
+    """
+    Internal pan/tilt/zoom vector (position, translation or speed).
+
+    Attributes:
+        pan: Pan axis value.
+        tilt: Tilt axis value.
+        zoom: Zoom axis value.
+    """
+
+    pan: float = 0.0
+    tilt: float = 0.0
+    zoom: float = 0.0
+
+
+@dataclass
+class InternalPTZRange:
+    """
+    Internal allowed range of a PTZ axis.
+
+    Attributes:
+        min: Lowest allowed value.
+        max: Highest allowed value.
+    """
+
+    min: float
+    max: float
+
+
+@dataclass
+class InternalPTZLimits:
+    """
+    Internal absolute position limits of the PTZ configuration of a profile.
+
+    Attributes:
+        pan: Allowed pan positions.
+        tilt: Allowed tilt positions.
+        zoom: Allowed zoom positions.
+    """
+
+    pan: InternalPTZRange
+    tilt: InternalPTZRange
+    zoom: InternalPTZRange
+
+
+@dataclass
+class InternalPTZStatus:
+    """
+    Internal PTZ status of an ONVIF camera profile.
+
+    Attributes:
+        profile: Name of the ONVIF profile the status was read for.
+        position: Current pan/tilt/zoom position.
+        limits: Absolute position limits; None if sensor-manager does not report them.
+        pan_tilt_move_status: "IDLE", "MOVING" or "UNKNOWN"; None if not reported.
+        zoom_move_status: "IDLE", "MOVING" or "UNKNOWN"; None if not reported.
+        error: Error reported by the camera, if any.
+        utc_time: Camera timestamp of the status.
+    """
+
+    profile: str
+    position: InternalPTZVector
+    limits: Optional[InternalPTZLimits] = None
+    pan_tilt_move_status: Optional[str] = None
+    zoom_move_status: Optional[str] = None
+    error: Optional[str] = None
+    utc_time: Optional[str] = None
 
 
 @dataclass

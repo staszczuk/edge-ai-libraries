@@ -676,6 +676,40 @@ const injectedRtkApi = api
         }),
         invalidatesTags: ["cameras"],
       }),
+      getCameraPtzStatus: build.query<
+        GetCameraPtzStatusApiResponse,
+        GetCameraPtzStatusApiArg
+      >({
+        query: (queryArg) => ({
+          url: `/cameras/${queryArg.cameraId}/ptz/status`,
+          params: {
+            profile: queryArg.profile,
+          },
+        }),
+        providesTags: ["cameras"],
+      }),
+      cameraPtzRelativeMove: build.mutation<
+        CameraPtzRelativeMoveApiResponse,
+        CameraPtzRelativeMoveApiArg
+      >({
+        query: (queryArg) => ({
+          url: `/cameras/${queryArg.cameraId}/ptz/relative-move`,
+          method: "POST",
+          body: queryArg.ptzRelativeMoveRequest,
+        }),
+        invalidatesTags: ["cameras"],
+      }),
+      cameraPtzAbsoluteMove: build.mutation<
+        CameraPtzAbsoluteMoveApiResponse,
+        CameraPtzAbsoluteMoveApiArg
+      >({
+        query: (queryArg) => ({
+          url: `/cameras/${queryArg.cameraId}/ptz/absolute-move`,
+          method: "POST",
+          body: queryArg.ptzAbsoluteMoveRequest,
+        }),
+        invalidatesTags: ["cameras"],
+      }),
       listAudioPipelinesVoicePipelinesGet: build.query<
         ListAudioPipelinesVoicePipelinesGetApiResponse,
         ListAudioPipelinesVoicePipelinesGetApiArg
@@ -935,17 +969,16 @@ export type ListHubModelsApiResponse =
 export type ListHubModelsApiArg = {
   modelHubListRequest: ModelHubListRequest;
 };
-export type UploadModelApiResponse = /** status 200 Successful Response */
-  | any
+export type UploadModelApiResponse =
+  | /** status 200 Successful Response */ any
   | /** status 201 Model uploaded successfully */ ModelUploadResponse;
 export type UploadModelApiArg = {
   bodyUploadModel: BodyUploadModel;
 };
 export type StartModelDownloadApiResponse =
-  /** status 200 Successful Response */
-    | any
-    | /** status 202 All requested downloads accepted */ ModelDownloadJobResponse
-    | /** status 207 Multi-Status: some downloads accepted, some rejected. Inspect `jobs[<name>].status_code` for per-model outcome. */ ModelDownloadJobResponse;
+  | /** status 200 Successful Response */ any
+  | /** status 202 All requested downloads accepted */ ModelDownloadJobResponse
+  | /** status 207 Multi-Status: some downloads accepted, some rejected. Inspect `jobs[<name>].status_code` for per-model outcome. */ ModelDownloadJobResponse;
 export type StartModelDownloadApiArg = {
   modelDownloadRequest: ModelDownloadRequest;
 };
@@ -1059,16 +1092,14 @@ export type GetDefaultVideoRecordingsApiResponse =
   /** status 200 Successful Response */ DefaultVideoRecording[];
 export type GetDefaultVideoRecordingsApiArg = void;
 export type StartDefaultVideoDownloadApiResponse =
-  /** status 200 The video is already downloaded or a download is in progress. */
-    | DefaultVideoDownloadResponse
-    | /** status 202 Successful Response */ DefaultVideoDownloadResponse;
+  | /** status 200 The video is already downloaded or a download is in progress. */ DefaultVideoDownloadResponse
+  | /** status 202 Successful Response */ DefaultVideoDownloadResponse;
 export type StartDefaultVideoDownloadApiArg = {
   defaultVideoDownloadRequest: DefaultVideoDownloadRequest;
 };
 export type StartDefaultVideoHevcConversionApiResponse =
-  /** status 200 The video is already converted, a conversion is running, or no HEVC encoder is available. */
-    | DefaultVideoConversionResponse
-    | /** status 202 Successful Response */ DefaultVideoConversionResponse;
+  | /** status 200 The video is already converted, a conversion is running, or no HEVC encoder is available. */ DefaultVideoConversionResponse
+  | /** status 202 Successful Response */ DefaultVideoConversionResponse;
 export type StartDefaultVideoHevcConversionApiArg = {
   defaultVideoConversionRequest: DefaultVideoConversionRequest;
 };
@@ -1120,6 +1151,23 @@ export type LoadCameraProfilesApiArg = {
   cameraId: string;
   cameraProfilesRequest: CameraProfilesRequest;
 };
+export type GetCameraPtzStatusApiResponse =
+  /** status 200 Current PTZ status. */ PtzStatus;
+export type GetCameraPtzStatusApiArg = {
+  cameraId: string;
+  /** ONVIF profile name; by default the best profile is used if it supports PTZ, otherwise the first PTZ-capable profile. */
+  profile?: string | null;
+};
+export type CameraPtzRelativeMoveApiResponse = unknown;
+export type CameraPtzRelativeMoveApiArg = {
+  cameraId: string;
+  ptzRelativeMoveRequest: PtzRelativeMoveRequest;
+};
+export type CameraPtzAbsoluteMoveApiResponse = unknown;
+export type CameraPtzAbsoluteMoveApiArg = {
+  cameraId: string;
+  ptzAbsoluteMoveRequest: PtzAbsoluteMoveRequest;
+};
 export type ListAudioPipelinesVoicePipelinesGetApiResponse =
   /** status 200 Successful Response */ AudioPipelineResponse[];
 export type ListAudioPipelinesVoicePipelinesGetApiArg = void;
@@ -1152,13 +1200,7 @@ export type RunAudioPipelineVariantVoicePipelinesPipelineIdVariantsVariantIdRuns
           input: string;
           /** Supported voice selected for speech synthesis. */
           voice:
-            | "Ryan"
-            | "Miles"
-            | "Aaron"
-            | "Nora"
-            | "Elena"
-            | "Kabir"
-            | "Angus";
+            "Ryan" | "Miles" | "Aaron" | "Nora" | "Elena" | "Kabir" | "Angus";
         }
       | {
           /** Registered recording filename. */
@@ -1208,12 +1250,7 @@ export type MessageResponse = {
   message: string;
 };
 export type BenchmarkTestCaseRunStatus =
-  | "created"
-  | "running"
-  | "completed"
-  | "failed"
-  | "cancelled"
-  | "skipped";
+  "created" | "running" | "completed" | "failed" | "cancelled" | "skipped";
 export type BenchmarkSuiteRun = {
   id: number;
   suite_id: number;
@@ -1647,10 +1684,7 @@ export type ModelCategory =
   | "automatic_speech_recognition"
   | "text_to_speech";
 export type ModelInstallStatus =
-  | "installed"
-  | "not_installed"
-  | "installing"
-  | "failed";
+  "installed" | "not_installed" | "installing" | "failed";
 export type ModelVariant = {
   /** Stable variant identifier. */
   name: string;
@@ -1939,12 +1973,7 @@ export type DensityTestSpec = {
   execution_config?: ExecutionConfig;
 };
 export type DefaultVideoDownloadState =
-  | "available"
-  | "queued"
-  | "downloading"
-  | "downloaded"
-  | "failed"
-  | "conflict";
+  "available" | "queued" | "downloading" | "downloaded" | "failed" | "conflict";
 export type DefaultVideoConversionState =
   | "not_converted"
   | "queued"
@@ -2095,6 +2124,8 @@ export type CameraProfileInfo = {
   encoding?: string | null;
   framerate?: number | null;
   bitrate?: number | null;
+  /** Whether the profile supports PTZ control (see `/cameras/{camera_id}/ptz/*`). */
+  ptz_supported?: boolean;
 };
 export type NetworkCameraDetails = {
   ip: string;
@@ -2128,6 +2159,54 @@ export type CameraAuthResponse = {
 export type CameraProfilesRequest = {
   username: string;
   password: string;
+};
+export type PtzVector = {
+  pan: number;
+  tilt: number;
+  zoom: number;
+};
+export type PtzRange = {
+  min: number;
+  max: number;
+};
+export type PtzLimits = {
+  pan: PtzRange;
+  tilt: PtzRange;
+  zoom: PtzRange;
+};
+export type PtzStatus = {
+  profile: string;
+  position: PtzVector;
+  limits?: PtzLimits | null;
+  pan_tilt_move_status?: string | null;
+  zoom_move_status?: string | null;
+  error?: string | null;
+  utc_time?: string | null;
+};
+export type PtzTranslation = {
+  pan?: number;
+  tilt?: number;
+  zoom?: number;
+};
+export type PtzSpeed = {
+  pan: number;
+  tilt: number;
+  zoom: number;
+};
+export type PtzRelativeMoveRequest = {
+  profile?: string | null;
+  translation: PtzTranslation;
+  speed?: PtzSpeed | null;
+};
+export type PtzPosition = {
+  pan: number;
+  tilt: number;
+  zoom: number;
+};
+export type PtzAbsoluteMoveRequest = {
+  profile?: string | null;
+  position: PtzPosition;
+  speed?: PtzSpeed | null;
 };
 export type AudioPipelineVariantResponse = {
   /** Variant identifier used when starting a run. */
@@ -2322,6 +2401,10 @@ export const {
   useGetCameraQuery,
   useLazyGetCameraQuery,
   useLoadCameraProfilesMutation,
+  useGetCameraPtzStatusQuery,
+  useLazyGetCameraPtzStatusQuery,
+  useCameraPtzRelativeMoveMutation,
+  useCameraPtzAbsoluteMoveMutation,
   useListAudioPipelinesVoicePipelinesGetQuery,
   useLazyListAudioPipelinesVoicePipelinesGetQuery,
   useListAudioRecordingsVoiceRecordingsGetQuery,
