@@ -13,6 +13,7 @@ export const addTagTypes = [
   "videos",
   "images",
   "cameras",
+  "camera-preview",
   "voice",
 ] as const;
 const injectedRtkApi = api
@@ -710,6 +711,27 @@ const injectedRtkApi = api
         }),
         invalidatesTags: ["cameras"],
       }),
+      startCameraPreview: build.mutation<
+        StartCameraPreviewApiResponse,
+        StartCameraPreviewApiArg
+      >({
+        query: (queryArg) => ({
+          url: `/cameras/${queryArg.cameraId}/preview`,
+          method: "POST",
+          body: queryArg.cameraPreviewRequest,
+        }),
+        invalidatesTags: ["camera-preview"],
+      }),
+      stopCameraPreview: build.mutation<
+        StopCameraPreviewApiResponse,
+        StopCameraPreviewApiArg
+      >({
+        query: (queryArg) => ({
+          url: `/cameras/${queryArg.cameraId}/preview`,
+          method: "DELETE",
+        }),
+        invalidatesTags: ["camera-preview"],
+      }),
       listAudioPipelinesVoicePipelinesGet: build.query<
         ListAudioPipelinesVoicePipelinesGetApiResponse,
         ListAudioPipelinesVoicePipelinesGetApiArg
@@ -1167,6 +1189,16 @@ export type CameraPtzAbsoluteMoveApiResponse = unknown;
 export type CameraPtzAbsoluteMoveApiArg = {
   cameraId: string;
   ptzAbsoluteMoveRequest: PtzAbsoluteMoveRequest;
+};
+export type StartCameraPreviewApiResponse =
+  /** status 200 Preview running. */ CameraPreview;
+export type StartCameraPreviewApiArg = {
+  cameraId: string;
+  cameraPreviewRequest: CameraPreviewRequest;
+};
+export type StopCameraPreviewApiResponse = unknown;
+export type StopCameraPreviewApiArg = {
+  cameraId: string;
 };
 export type ListAudioPipelinesVoicePipelinesGetApiResponse =
   /** status 200 Successful Response */ AudioPipelineResponse[];
@@ -2208,6 +2240,14 @@ export type PtzAbsoluteMoveRequest = {
   position: PtzPosition;
   speed?: PtzSpeed | null;
 };
+export type CameraPreview = {
+  stream_name: string;
+  profile: string;
+  lease_s: number;
+};
+export type CameraPreviewRequest = {
+  profile?: string | null;
+};
 export type AudioPipelineVariantResponse = {
   /** Variant identifier used when starting a run. */
   id: string;
@@ -2405,6 +2445,8 @@ export const {
   useLazyGetCameraPtzStatusQuery,
   useCameraPtzRelativeMoveMutation,
   useCameraPtzAbsoluteMoveMutation,
+  useStartCameraPreviewMutation,
+  useStopCameraPreviewMutation,
   useListAudioPipelinesVoicePipelinesGetQuery,
   useLazyListAudioPipelinesVoicePipelinesGetQuery,
   useListAudioRecordingsVoiceRecordingsGetQuery,

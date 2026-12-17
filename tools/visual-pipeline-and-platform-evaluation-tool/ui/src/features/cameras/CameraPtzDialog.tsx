@@ -39,6 +39,7 @@ import {
   SelectValue,
 } from "@/components/ui/select.tsx";
 import { getErrorMessage, handleApiError } from "@/lib/apiUtils";
+import { CameraPreview } from "@/features/cameras/CameraPreview.tsx";
 import {
   getDefaultPtzProfile,
   getPtzProfileNames,
@@ -226,13 +227,17 @@ export const CameraPtzDialog = ({
           PTZ
         </Button>
       </DialogTrigger>
-      <DialogContent className="max-h-[95vh] overflow-y-auto sm:max-w-md">
+      <DialogContent className="max-h-[95vh] overflow-y-auto sm:max-w-[min(95vw,76rem)]">
         <DialogHeader>
           <DialogTitle>PTZ Control</DialogTitle>
           <DialogDescription>Pan, tilt and zoom {cameraName}</DialogDescription>
         </DialogHeader>
 
-        <div className="py-2">
+        <div className="grid gap-6 py-2 md:grid-cols-[minmax(0,1fr)_24rem]">
+          <div className="min-w-0">
+            <CameraPreview cameraId={cameraId} profile={profile} />
+          </div>
+
           <div className="space-y-5">
             {profileNames.length > 1 && (
               <Field>

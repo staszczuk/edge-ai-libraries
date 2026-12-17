@@ -1202,6 +1202,22 @@ class InternalPTZVector:
 
 
 @dataclass
+class InternalCameraPreview:
+    """
+    Internal live preview of a network camera.
+
+    Attributes:
+        stream_name: Name of the live stream (WebRTC path ``/<stream_name>/whep``).
+        profile: Name of the ONVIF profile being previewed.
+        lease_s: Seconds the preview keeps running without being renewed.
+    """
+
+    stream_name: str
+    profile: str
+    lease_s: float
+
+
+@dataclass
 class InternalPTZRange:
     """
     Internal allowed range of a PTZ axis.

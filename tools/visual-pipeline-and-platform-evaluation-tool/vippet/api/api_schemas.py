@@ -4223,6 +4223,47 @@ class PTZAbsoluteMoveRequest(BaseModel):
     speed: Optional[PTZSpeed] = None
 
 
+class CameraPreviewRequest(BaseModel):
+    """
+    **Request model for starting or renewing a camera live preview.**
+
+    ## Attributes
+    - `profile` - Optional ONVIF profile name. It is previewed if it is H.264;
+      otherwise the best H.264 profile of the camera is used.
+
+    ### Example
+    ```json
+    {"profile": "Profile_1"}
+    ```
+    """
+
+    profile: Optional[str] = Field(default=None, max_length=PTZ_PROFILE_NAME_MAX_LENGTH)
+
+
+class CameraPreview(BaseModel):
+    """
+    **Running live preview of a network camera.**
+
+    ## Attributes
+    - `stream_name` - Live stream name; play it over WebRTC (WHEP) at `/<stream_name>/whep`
+    - `profile` - Name of the previewed ONVIF profile
+    - `lease_s` - Seconds the preview keeps running unless renewed
+
+    ### Example
+    ```json
+    {
+      "stream_name": "stream-camera-preview-network-camera-192.168.1.100-80",
+      "profile": "Profile_1",
+      "lease_s": 30.0
+    }
+    ```
+    """
+
+    stream_name: str
+    profile: str
+    lease_s: float
+
+
 class CameraAuthResponse(BaseModel):
     """
     **Response model for camera authentication attempt.**

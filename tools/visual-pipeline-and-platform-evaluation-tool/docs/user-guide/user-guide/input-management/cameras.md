@@ -64,6 +64,11 @@ that is no longer authorized fails to start with a message asking you to authori
 Authorized network cameras with at least one ONVIF profile that supports PTZ (pan, tilt, and zoom)
 show a *PTZ* button next to the *Authorized* status. Click it to open the *PTZ Control* dialog:
 
+- **Live preview** - the camera video, played over WebRTC like the live preview of pipelines. The
+  H.264 stream of the camera is relayed without transcoding: the selected PTZ profile if it is
+  H.264, otherwise another H.264 profile of the camera (shown below the video). Cameras without an
+  H.264 profile show a message instead. The preview stops when the dialog is closed.
+
 - **Profile** - selects the ONVIF profile used for PTZ when the camera has more than one PTZ
   profile. By default, the best profile is used if it supports PTZ, otherwise the first PTZ profile.
 - **Current position** - the pan, tilt, and zoom position reported by the camera and whether the
@@ -82,6 +87,10 @@ show a *PTZ* button next to the *Authorized* status. Click it to open the *PTZ C
 Values use the ONVIF generic coordinate spaces, so the physical angle that corresponds to a value
 depends on the camera model. PTZ requests use the credentials entered during authorization. If the
 camera rejects them, authorize the camera again.
+
+> [!NOTE]
+> The preview stream is opened by the `vippet` service. If you work behind a proxy, add the camera
+> address to `no_proxy` in the `.env` file and restart ViPPET; otherwise the preview fails to start.
 
 ## GigE Vision Cameras
 

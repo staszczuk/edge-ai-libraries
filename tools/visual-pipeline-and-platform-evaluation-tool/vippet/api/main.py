@@ -30,6 +30,7 @@ from internal_types import InternalAppStatus
 from managers.app_state_manager import AppStateManager
 from managers.audio_pipeline_job_manager import AudioPipelineJobManager
 from managers.audio_pipeline_manager import AudioPipelineManager
+from managers.camera_preview_manager import CameraPreviewManager
 from managers.model_manager import ModelManager
 from managers.pipeline_manager import PipelineManager
 from managers.pipeline_template_manager import PipelineTemplateManager
@@ -166,6 +167,7 @@ def register_routers(app: FastAPI) -> None:
     # Import routers here to avoid early initialization of VideosManager
     from api.routes import (
         benchmarks,
+        camera_preview,
         convert,
         devices,
         images,
@@ -197,6 +199,10 @@ def register_routers(app: FastAPI) -> None:
     app.include_router(videos.router, prefix="/videos", tags=["videos"])
     app.include_router(images.router, prefix="/images", tags=["images"])
     app.include_router(cameras.router, prefix="/cameras", tags=["cameras"])
+    # Separate tag: lease renewals must not invalidate cached camera data in the UI.
+    app.include_router(
+        camera_preview.router, prefix="/cameras", tags=["camera-preview"]
+    )
     app.include_router(voice.router, prefix="/voice", tags=["voice"])
 
 
@@ -235,6 +241,7 @@ async def lifespan(app: FastAPI):
     # Shutdown
     logger.info("Application shutting down...")
     await shutdown_audio_pipeline_job_manager()
+    await asyncio.to_thread(CameraPreviewManager().stop_all)
     await asyncio.to_thread(_release_pipeline_execution)
     await close_db()
     app_state_manager.set_status(InternalAppStatus.SHUTDOWN)

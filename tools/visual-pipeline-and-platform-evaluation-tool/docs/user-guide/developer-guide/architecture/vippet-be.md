@@ -202,6 +202,16 @@ quotes, `,` and similar) or that embed credentials, and `probe_rtsp_codec()` det
 `gst-discoverer-1.0` (timeout `RTSP_PROBE_TIMEOUT_S`, results cached per URL) so that `Graph` can select a
 device-specific decoder instead of `decodebin3`.
 
+### CameraPreviewManager
+
+Serves the live camera preview of the PTZ dialog (`POST`/`DELETE /cameras/{camera_id}/preview`). For an authorized
+ONVIF camera it selects an H.264 profile and runs an in-process GStreamer relay
+(`rtspsrc ! rtph264depay ! h264parse ! rtspclientsink`) without transcoding to `mediamtx`, which serves the stream
+over WebRTC like the live preview of pipelines. The camera credentials are fetched with
+`CameraManager.get_rtsp_credentials()` and set as `rtspsrc` properties, never written into the pipeline
+description. A camera has at most one relay; it runs while the UI renews its lease (`PREVIEW_LEASE_S`) and is
+stopped by a reaper thread when the lease expires or the relay fails, and on application shutdown.
+
 ### TestsManager
 
 Runs performance and density benchmarks. Performance tests run a single pipeline variant under defined

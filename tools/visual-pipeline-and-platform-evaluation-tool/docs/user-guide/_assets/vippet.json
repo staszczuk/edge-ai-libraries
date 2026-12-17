@@ -4676,6 +4676,133 @@
         }
       }
     },
+    "/cameras/{camera_id}/preview": {
+      "post": {
+        "tags": [
+          "camera-preview"
+        ],
+        "summary": "Start or renew a camera live preview",
+        "description": "**Start the live preview of an ONVIF network camera, or renew its lease.**\n\n## Operation\nRelays the H.264 RTSP stream of an authorized camera profile, without\ntranscoding, to the live stream server, which serves it over WebRTC at\n`/<stream_name>/whep`. A camera has at most one preview, shared by all\nviewers. The preview stops `lease_s` seconds after the last call unless the\ncall is repeated, or when `DELETE /cameras/{camera_id}/preview` is called.\n\n## Path Parameters\n- `camera_id` - Unique identifier of the camera (e.g., `\"network-camera-192.168.1.100-80\"`)\n\n## Request Body\n**`CameraPreviewRequest`** with:\n- `profile` *(optional)* - ONVIF profile name, previewed if it is H.264;\n  otherwise the best H.264 profile is used. Changing it restarts the preview.\n\n## Response Codes\n\n| Code | Description |\n|------|-------------|\n| 200 | `CameraPreview` - Stream name, previewed profile and lease duration |\n| 400 | `MessageResponse` - Not a network camera, or no H.264 profile |\n| 401 | `MessageResponse` - Camera credentials rejected |\n| 404 | `MessageResponse` - Camera or profile not found |\n| 409 | `MessageResponse` - Camera not authorized |\n| 422 | Validation error (profile name too long) |\n| 500 | `MessageResponse` - The preview could not be started |\n\n## Example Response\n\n```json\n{\n  \"stream_name\": \"stream-camera-preview-network-camera-192.168.1.100-80\",\n  \"profile\": \"Profile_1\",\n  \"lease_s\": 30.0\n}\n```",
+        "operationId": "start_camera_preview",
+        "parameters": [
+          {
+            "name": "camera_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Camera Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CameraPreviewRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Preview running.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CameraPreview"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not a network camera, or the camera has no H.264 profile.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Camera or profile not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Camera not authorized - load its profiles first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The preview could not be started.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "camera-preview"
+        ],
+        "summary": "Stop a camera live preview",
+        "description": "**Stop the live preview of a camera.**\n\n## Operation\nStops the relay started by `POST /cameras/{camera_id}/preview`. Stopping a\npreview that is not running succeeds as well.\n\n## Path Parameters\n- `camera_id` - Unique identifier of the camera\n\n## Response Codes\n\n| Code | Description |\n|------|-------------|\n| 204 | Preview stopped, or it was not running |",
+        "operationId": "stop_camera_preview",
+        "parameters": [
+          {
+            "name": "camera_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Camera Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Preview stopped (or was not running)."
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/voice/pipelines": {
       "get": {
         "tags": [
@@ -6928,6 +7055,49 @@
         ],
         "title": "CameraAuthResponse",
         "description": "**Response model for camera authentication attempt.**\n\nReturns the authenticated camera with populated ONVIF profiles.\nAfter successful authentication, the camera's profile list is updated\nwith all available ONVIF profiles from the device.\n\n## Attributes\n- `camera` - Camera object with updated profile list (includes all ONVIF profiles available on the device)\n\n### Example\n```json\n{\n  \"camera\": {\n    \"device_id\": \"network-camera-192.168.1.100-80\",\n    \"device_name\": \"ONVIF Camera 192.168.1.100\",\n    \"device_type\": \"NETWORK\",\n    \"details\": {\n      \"ip\": \"192.168.1.100\",\n      \"port\": 80,\n      \"profiles\": [...]\n    }\n  }\n}\n```"
+      },
+      "CameraPreview": {
+        "properties": {
+          "stream_name": {
+            "type": "string",
+            "title": "Stream Name"
+          },
+          "profile": {
+            "type": "string",
+            "title": "Profile"
+          },
+          "lease_s": {
+            "type": "number",
+            "title": "Lease S"
+          }
+        },
+        "type": "object",
+        "required": [
+          "stream_name",
+          "profile",
+          "lease_s"
+        ],
+        "title": "CameraPreview",
+        "description": "**Running live preview of a network camera.**\n\n## Attributes\n- `stream_name` - Live stream name; play it over WebRTC (WHEP) at `/<stream_name>/whep`\n- `profile` - Name of the previewed ONVIF profile\n- `lease_s` - Seconds the preview keeps running unless renewed\n\n### Example\n```json\n{\n  \"stream_name\": \"stream-camera-preview-network-camera-192.168.1.100-80\",\n  \"profile\": \"Profile_1\",\n  \"lease_s\": 30.0\n}\n```"
+      },
+      "CameraPreviewRequest": {
+        "properties": {
+          "profile": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 256
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Profile"
+          }
+        },
+        "type": "object",
+        "title": "CameraPreviewRequest",
+        "description": "**Request model for starting or renewing a camera live preview.**\n\n## Attributes\n- `profile` - Optional ONVIF profile name. It is previewed if it is H.264;\n  otherwise the best H.264 profile of the camera is used.\n\n### Example\n```json\n{\"profile\": \"Profile_1\"}\n```"
       },
       "CameraProfileInfo": {
         "properties": {
